@@ -1,0 +1,77 @@
+# Deal Hunter: Progress Record
+
+## Agreed architecture (2026-12-21)
+Python 3.13 + PySide6 (interface) + SQLite (database, one local file). Retailer
+integrations are independent plug-ins in `dealhunter/retailers/`. Runs locally, $0.
+Working method: Claude builds and tests each phase in its cloud environment and hands
+over a ZIP with `Start Deal Hunter.bat`; the user tests the whole phase on Windows before
+the next phase starts.
+
+## Phase 1: Foundation: BUILT, waiting for the user's test on Windows
+- [x] Project structure, launcher (`Start Deal Hunter.bat`), error log
+- [x] Launcher downloads EVERYTHING automatically (uv → Python 3.13 → libraries) into the
+      app folder; no manual Python install; falls back to an installed Python if downloads are blocked
+- [x] Real Windows installer `DealHunter-Setup-<version>.exe` (built on Linux with NSIS): bundles
+      Python 3.13 + libraries + app, Start menu/desktop shortcuts, uninstaller, no admin rights,
+      nothing downloaded at install; `Deal Hunter.exe` starter shows startup errors in a message box
+- [x] Automatic updates from GitHub Releases: background check (start + every 24 h), download,
+      SHA-256 verification, "Restart now / Later" bar, silent install on close, relaunch;
+      Settings → Updates (on/off, check now). GitHub Actions builds + publishes each tagged version
+      (see RELEASING.md). Needs: the GitHub repository + UPDATE_REPO set in dealhunter/__init__.py
+- [x] Data stored in %LOCALAPPDATA%\DealHunter\data (survives updates/reinstalls)
+- [x] Slimmer download: PySide6-Essentials instead of full PySide6 (about 350 MB instead of 850 MB installed)
+- [x] Database with automatic upgrades (versioned migrations)
+- [x] Data models: search profiles, products, price observations, settings
+- [x] Universal units: weight, volume, data storage, many count types, custom units
+- [x] Package-size reader ("24 x 5.5 oz", "12 pack 12 fl oz", "2TB", "6 rolls"…)
+- [x] Discount math, total cost (shipping, coupons), price-history statistics
+- [x] Inflated "was" price detection (above any seen price / raised before sale)
+- [x] Deal score 0–100 with plain-language reasons and history caps
+- [x] Dashboard: sortable columns, discount presets (10–90% and custom), max price,
+      min score, retailer, condition, free shipping, at-historical-low, text search,
+      profile filter, score explanation panel, open link, record price, history
+- [x] Search profiles: create, edit, duplicate, delete, activate/deactivate
+- [x] Manual product entry, record new prices, price history view/clean-up
+- [x] Settings: currency, display units, custom units, retailer status, sample data
+- [x] Sample data clearly labelled SAMPLE, made-up stores, example.com links, removable
+- [x] 50 automatic tests (all passing in the build environment)
+
+Verified in the build environment (Linux, off-screen): all tests pass; the app starts;
+every screen was rendered and checked by screenshot; adding products and profiles works.
+The automatic download flow (uv → Python 3.13 → PySide6-Essentials) was tested with the Linux
+version of uv; the app ran from that environment and all tests passed.
+**Not yet verified:** running on Windows: the installer, `Deal Hunter.exe` and `Start Deal Hunter.bat`
+(no Windows machine in the build environment; a Wine emulation attempt crashed). The installer is
+unsigned, so Windows SmartScreen shows "Windows protected your PC" (More info → Run anyway).
+
+## Phase 2: First retailer integration: not started
+- [ ] Choose the first retailer (candidates: Best Buy Products API, eBay Browse API, Kroger API)
+- [ ] User signs up for the free developer key; key stored in Windows Credential Manager
+- [ ] Retailer plug-in + "Search now" screen; real links; source labelled "Retrieved from …"
+- [ ] Download product images
+
+## Phase 3: Automation: not started
+- [ ] Scheduled searches per profile (interval already saved in each profile)
+- [ ] Automatic price monitoring (builds history automatically)
+- [ ] Windows notifications with clickable link (thresholds already saved in profiles)
+- [ ] Run minimized in the system tray
+- [ ] Watchlist (products, brands, keywords; target prices; new lows)
+
+## Phase 4: Expansion: not started
+- [ ] More retailers; better scoring; price-history chart; more filters
+
+## Phase 5: Additional features: not started
+- [ ] Inventory module (optional, setting placeholder exists)
+- [ ] Optional: code-signing certificate to remove the SmartScreen warning (paid, ~$100+/year)
+
+## Retailer integration status
+| Retailer | Status | Access method |
+|---|---|---|
+| Manual entry (any store) | ✅ Works | You type it in |
+| (none yet) | | |
+
+## Known limitations
+- Phase 1 has no internet searching; prices are typed in or SAMPLE.
+- Unit-price comparisons use products in the same category with the same kind of unit.
+- Image column shows local picture files only (web images come with Phase 2).
+- Changing the currency symbol fully applies to price boxes after restarting the app.

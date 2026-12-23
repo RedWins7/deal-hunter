@@ -1,0 +1,12 @@
+.venv/
+/data/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+DealHunter-Phase1.zip
+/tools/
+/installer/build/
+/installer/dist/
+/installer/.cache/
