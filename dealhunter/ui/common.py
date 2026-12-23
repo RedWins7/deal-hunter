@@ -8,8 +8,6 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDoubleSpinBox, QLabel, QWidget
 
-SAMPLE_COLOR = QColor("#B45309")      # dark orange text for SAMPLE rows
-SAMPLE_BG = QColor("#FFF7ED")
 
 
 class DataBus(QObject):
@@ -19,15 +17,8 @@ class DataBus(QObject):
 
 def score_colors(score: int) -> tuple[QColor, QColor]:
     """(background, text) for a score badge."""
-    if score >= 90:
-        return QColor("#15803D"), QColor("white")     # exceptional: strong green
-    if score >= 75:
-        return QColor("#4ADE80"), QColor("#052E16")   # great: green
-    if score >= 60:
-        return QColor("#FDE047"), QColor("#422006")   # good: yellow
-    if score >= 40:
-        return QColor("#FED7AA"), QColor("#431407")   # fair: light orange
-    return QColor("#E5E7EB"), QColor("#374151")       # weak: gray
+    from .theme import score_colors as _sc
+    return _sc(score)
 
 
 def money(value: float | None, currency: str = "$") -> str:
@@ -42,6 +33,29 @@ def local_time(dt: datetime | None) -> str:
     if dt is None:
         return "—"
     return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def friendly_time(dt: datetime | None) -> str:
+    """'Just now', '3 hours ago', 'Yesterday', '5 days ago', or a date."""
+    if dt is None:
+        return "—"
+    now = datetime.now(dt.tzinfo) if dt.tzinfo else datetime.now()
+    seconds = (now - dt).total_seconds()
+    if seconds < 0:
+        return dt.astimezone().strftime("%b %d, %Y")
+    if seconds < 90:
+        return "Just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        hours = int(seconds // 3600)
+        return f"{hours} hour{'s' if hours != 1 else ''} ago"
+    days = int(seconds // 86400)
+    if days == 1:
+        return "Yesterday"
+    if days < 30:
+        return f"{days} days ago"
+    return dt.astimezone().strftime("%b %d, %Y")
 
 
 def split_list(text: str) -> list[str]:
@@ -74,7 +88,7 @@ def hint(text: str) -> QLabel:
     """A small gray explanation line."""
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setStyleSheet("color: #6B7280; font-size: 11px;")
+    label.setProperty("role", "caption")
     return label
 
 

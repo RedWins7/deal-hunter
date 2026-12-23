@@ -20,8 +20,11 @@ class AppContext:
         self.profiles = ProfileRepository(self.conn)
         self.products = ProductRepository(self.conn)
         self.settings = SettingsRepository(self.conn)
+        for repo in (self.profiles, self.products, self.settings):
+            repo.on_change = self.invalidate
         self.connectors, self.connector_errors = registry.discover()
         self.catalog = UnitCatalog.default()
+        self._deals_cache = None
         self.reload_units()
 
     @property
@@ -40,8 +43,16 @@ class AppContext:
             except (ValueError, KeyError) as exc:
                 problems.append(str(exc))
         self.catalog = catalog
+        self.invalidate()
         return problems
 
+    def invalidate(self) -> None:
+        """Call after any change to products, prices, profiles or settings."""
+        self._deals_cache = None
+
     def evaluate_deals(self) -> list[deal_engine.Deal]:
-        return deal_engine.evaluate(self.products.list(), self.products.all_observations(),
-                                    self.profiles.list(), self.catalog, self.currency)
+        if self._deals_cache is None:
+            self._deals_cache = deal_engine.evaluate(
+                self.products.list(), self.products.all_observations(),
+                self.profiles.list(), self.catalog, self.currency)
+        return self._deals_cache

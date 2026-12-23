@@ -1,7 +1,7 @@
 """Deal Hunter - a universal shopping deal finder."""
 
 APP_NAME = "Deal Hunter"
-APP_VERSION = "0.1.2"
+APP_VERSION = "0.2.0"
 PHASE = "Phase 1"
 
 # Where automatic updates come from: "<github owner>/<repository>".

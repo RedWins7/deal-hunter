@@ -34,6 +34,7 @@ def _stock_from_db(value) -> bool | None:
 class ProfileRepository:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
+        self.on_change = lambda: None     # AppContext sets this to clear its cache
 
     def list(self) -> list[SearchProfile]:
         rows = self.conn.execute("SELECT * FROM profiles ORDER BY name COLLATE NOCASE").fetchall()
@@ -56,6 +57,7 @@ class ProfileRepository:
                 self.conn.execute(
                     "UPDATE profiles SET name=?, active=?, data=?, updated_at=? WHERE id=?",
                     (profile.name, int(profile.active), data, now, profile.id))
+        self.on_change()
         return profile
 
     def duplicate(self, profile_id: int) -> SearchProfile | None:
@@ -73,6 +75,7 @@ class ProfileRepository:
     def delete(self, profile_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
+        self.on_change()
 
     def set_active(self, profile_id: int, active: bool) -> None:
         profile = self.get(profile_id)
@@ -95,6 +98,7 @@ class ProductRepository:
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
+        self.on_change = lambda: None     # AppContext sets this to clear its cache
 
     # ---------- products ----------
     def list(self) -> list[Product]:
@@ -117,15 +121,18 @@ class ProductRepository:
             else:
                 sets = ", ".join(f"{c} = ?" for c in self.COLUMNS)
                 self.conn.execute(f"UPDATE products SET {sets} WHERE id = ?", values + [product.id])
+        self.on_change()
         return product
 
     def delete(self, product_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
+        self.on_change()
 
     def delete_by_source(self, source: str) -> int:
         with self.conn:
             cur = self.conn.execute("DELETE FROM products WHERE source = ?", (source,))
+        self.on_change()
         return cur.rowcount
 
     def count_by_source(self, source: str) -> int:
@@ -147,6 +154,7 @@ class ProductRepository:
                 (obs.product_id, _iso(obs.observed_at), obs.price, obs.reference_price,
                  obs.shipping, obs.coupon, _stock_to_db(obs.in_stock), obs.source))
             obs.id = cur.lastrowid
+        self.on_change()
         return obs
 
     def observations(self, product_id: int) -> list[PriceObservation]:
@@ -164,6 +172,7 @@ class ProductRepository:
     def delete_observation(self, obs_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM price_observations WHERE id = ?", (obs_id,))
+        self.on_change()
 
     @staticmethod
     def _product(r) -> Product:
@@ -193,10 +202,14 @@ class SettingsRepository:
         "first_run_done": False,
         "auto_update": True,
         "last_update_check": "",
+        "theme": "system",           # "system", "light" or "dark"
+        "ui_state": {},              # window size, column choices, filters
+        "last_seen_version": "",
     }
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
+        self.on_change = lambda: None     # AppContext sets this to clear its cache
 
     def get(self, key: str):
         row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -211,3 +224,4 @@ class SettingsRepository:
                 "INSERT INTO settings (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, json.dumps(value)))
+        self.on_change()

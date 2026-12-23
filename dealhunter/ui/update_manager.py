@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QWidget)
 
 from .. import APP_VERSION
@@ -106,7 +106,7 @@ class UpdateManager(QObject):
                 QMessageBox.warning(None, "Updates", error)
             return
         if result is None:
-            self._set_status(f"You have the newest version ({APP_VERSION}). Last checked {datetime.now():%Y-%m-%d %H:%M}.")
+            self._set_status(f"You have the newest version ({APP_VERSION}). Checked {datetime.now():%b %d, %I:%M %p}.")
             if manual:
                 QMessageBox.information(None, "Updates", f"You have the newest version ({APP_VERSION}).")
             return
@@ -148,32 +148,36 @@ class UpdateManager(QObject):
 
 
 class UpdateBar(QFrame):
-    """The green bar shown at the top of the window when an update is ready."""
+    """The bar shown at the top of the window when an update is ready."""
 
     def __init__(self, manager: UpdateManager, parent: QWidget | None = None):
         super().__init__(parent)
+        from . import icons, theme
+        from .widgets import button
         self.manager = manager
         self.info = None
-        self.setStyleSheet("UpdateBar { background: #DCFCE7; border: 1px solid #16A34A; border-radius: 6px; }")
+        self.setProperty("role", "bannerSuccess")
         row = QHBoxLayout(self)
+        row.setContentsMargins(14, 8, 8, 8)
+        row.setSpacing(8)
+        icon = QLabel()
+        icon.setPixmap(icons.pixmap("download", theme.current().primary_text, 18))
+        row.addWidget(icon)
         self.label = QLabel()
         row.addWidget(self.label, 1)
-        notes = QPushButton("What's new")
-        notes.clicked.connect(self._show_notes)
-        restart = QPushButton("Restart now")
-        restart.setStyleSheet("font-weight: bold;")
-        restart.clicked.connect(manager.install_now)
-        later = QPushButton("Later")
-        later.clicked.connect(self.hide)
-        for b in (notes, restart, later):
-            row.addWidget(b)
+        row.addWidget(button("What's new", "ghost", slot=self._show_notes))
+        row.addWidget(button("Later", "ghost", tooltip="It will install by itself when you close the app",
+                             slot=self.hide))
+        row.addWidget(button("Restart now", "primary", slot=manager.install_now))
         self.hide()
         manager.update_ready.connect(self._ready)
+        if manager.pending:
+            self._ready(manager.pending[0])
 
     def _ready(self, info):
         self.info = info
-        self.label.setText(f"🎉 <b>Deal Hunter {info.version}</b> is ready. Restart to update now, "
-                           f"or it will update by itself the next time you close the app.")
+        self.label.setText(f"<b>Deal Hunter {info.version} is ready.</b> Restart to update, "
+                           f"or it updates when you close the app.")
         self.show()
 
     def _show_notes(self):

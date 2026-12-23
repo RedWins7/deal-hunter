@@ -1,198 +1,272 @@
 """
-Search Profiles: the list of profiles and the editor for one profile.
-Users can create any category here; nothing is built into the code.
+Search profiles: each profile is a card with an on/off switch, a short summary
+of its rules, and how many deals it matches. Clicking "deals" opens them.
+
+The editor keeps the essentials up front and tucks the rest under
+"More options" (progressive disclosure). Problems are shown next to the field.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit,
+                               QMenu, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from ..core.models import CONDITIONS, SearchProfile
 from ..core.units import family_label
-from ..services.app_context import AppContext
-from .common import (DataBus, fit_to_screen, hint, join_list, money_spin, set_spin_optional, split_list,
-                     spin_value_or_none)
+from . import icons, theme
+from .common import fit_to_screen, join_list, money_spin, set_spin_optional, split_list, spin_value_or_none
+from .widgets import (FlowLayout, Card, ChipGroup, Collapsible, EmptyState, PageHeader, ToggleSwitch, button, icon_button, label,
+                      repolish)
 
-DISCOUNT_CHOICES = [("No minimum", 0), ("10% or more", 10), ("25% or more", 25), ("50% or more", 50),
-                    ("70% or more", 70), ("90% or more", 90), ("Custom", -1)]
+DISCOUNT_CHIPS = [("None", 0), ("25%+", 25), ("50%+", 50), ("70%+", 70), ("90%+", 90), ("Other", -1)]
+INTERVALS = [("Every 30 minutes", 30), ("Every hour", 60), ("Every 3 hours", 180), ("Every 6 hours", 360),
+             ("Every 12 hours", 720), ("Once a day", 1440)]
 
 
+# ------------------------------------------------------------------ editor
 class ProfileDialog(QDialog):
-    def __init__(self, ctx: AppContext, profile: SearchProfile | None = None, parent=None):
+    def __init__(self, ctx, profile: SearchProfile | None = None, parent=None):
         super().__init__(parent)
         self.ctx = ctx
         self.profile = profile or SearchProfile(name="")
-        self.setWindowTitle("Edit search profile" if profile else "New search profile")
-        fit_to_screen(self, 660, 760)
+        self.setWindowTitle("Edit profile" if profile else "New search profile")
+        fit_to_screen(self, 660, 720)
         cur = ctx.currency
         p = self.profile
 
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
-        layout = QVBoxLayout(body)
+        col = QVBoxLayout(body)
+        col.setContentsMargins(28, 22, 28, 12)
+        col.setSpacing(16)
         scroll.setWidget(body)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
 
-        # --- Basics ---
-        box = QGroupBox("1. Name")
-        form = QFormLayout(box)
+        col.addWidget(label("Edit profile" if profile else "New search profile", "title"))
+
+        # --- What you're looking for ---
+        col.addWidget(label("What you're looking for", "section"))
+        form = self._form()
         self.name = QLineEdit(p.name)
-        self.name.setPlaceholderText("e.g. Cat Food, Monitors, Cleaning Supplies")
-        self.active = QCheckBox("Active (this profile is used)")
-        self.active.setChecked(p.active)
-        form.addRow("Profile name *", self.name)
-        form.addRow("", self.active)
-        layout.addWidget(box)
-
-        # --- What to look for ---
-        box = QGroupBox("2. What to look for")
-        form = QFormLayout(box)
-        form.addRow(hint("Separate several entries with commas. Leave a box empty for 'no restriction'. "
-                         "A product matches if its name, brand or category contains ANY keyword, "
-                         "or its category is one of the categories listed."))
+        self.name.setPlaceholderText("e.g. Cat food")
+        self.name_error = label("", "error")
+        self.name_error.hide()
         self.keywords = QLineEdit(join_list(p.keywords))
         self.keywords.setPlaceholderText("cat food, Friskies, Fancy Feast")
+        self.keywords.setToolTip("Separate with commas. A product matches if its name, brand or category "
+                                 "contains ANY of these words.")
         self.categories = QLineEdit(join_list(p.categories))
         self.categories.setPlaceholderText("Pet Supplies")
-        self.preferred = QLineEdit(join_list(p.preferred_brands))
-        self.only_preferred = QCheckBox("Only show preferred brands")
-        self.only_preferred.setChecked(p.only_preferred_brands)
-        self.excluded = QLineEdit(join_list(p.excluded_brands))
-        self.retailers = QLineEdit(join_list(p.retailers))
-        self.retailers.setPlaceholderText("leave empty for all stores")
-        form.addRow("Search keywords", self.keywords)
+        self.categories.setToolTip("Products in these categories always match. Separate with commas.")
+        form.addRow("Name", self._with_error(self.name, self.name_error))
+        form.addRow("Keywords", self.keywords)
         form.addRow("Categories", self.categories)
-        form.addRow("Preferred brands", self.preferred)
-        form.addRow("", self.only_preferred)
-        form.addRow("Excluded brands", self.excluded)
-        form.addRow("Stores / retailers", self.retailers)
+        col.addLayout(form)
+
+        # --- What counts as a deal ---
+        col.addWidget(label("What counts as a deal", "section"))
+        form = self._form()
+        disc_row = QHBoxLayout()
+        disc_row.setSpacing(8)
+        self.discount = ChipGroup(DISCOUNT_CHIPS)
+        self.custom_discount = QSpinBox()
+        self.custom_discount.setRange(1, 100)
+        self.custom_discount.setSuffix("% off")
+        value = int(p.min_discount_pct)
+        if value in [v for _, v in DISCOUNT_CHIPS if v >= 0]:
+            self.discount.set_value(value)
+            self.custom_discount.setValue(60)
+        else:
+            self.discount.set_value(-1)
+            self.custom_discount.setValue(value)
+        self.custom_discount.setVisible(self.discount.value() == -1)
+        self.discount.changed.connect(lambda v: self.custom_discount.setVisible(v == -1))
+        disc_row.addWidget(self.discount)
+        disc_row.addWidget(self.custom_discount)
+        disc_row.addStretch(1)
+        self.max_price = money_spin(currency=cur)
+        set_spin_optional(self.max_price, p.max_price)
+        self.max_price.setToolTip("Total price including shipping, minus coupons. Leave at “No limit” for any price.")
+        unit_row = QHBoxLayout()
+        unit_row.setSpacing(8)
+        self.max_unit = money_spin(currency=cur)
+        self.max_unit.setDecimals(3)
+        self.max_unit.setSingleStep(0.05)
+        set_spin_optional(self.max_unit, p.max_unit_price)
+        self.unit = QComboBox()
+        self.unit.addItem("per…", None)
+        for family in ctx.catalog.families():
+            for u in ctx.catalog.units_in_family(family):
+                self.unit.addItem(f"per {u.key}", u.key)
+                self.unit.setItemData(self.unit.count() - 1, family_label(family), Qt.ItemDataRole.ToolTipRole)
+        idx = self.unit.findData(p.unit_price_unit)
+        self.unit.setCurrentIndex(idx if idx >= 0 else 0)
+        unit_row.addWidget(self.max_unit, 1)
+        unit_row.addWidget(self.unit, 1)
+        self.unit_error = label("", "error")
+        self.unit_error.hide()
+        unit_host = QWidget()
+        uh = QVBoxLayout(unit_host)
+        uh.setContentsMargins(0, 0, 0, 0)
+        uh.setSpacing(4)
+        uh.addLayout(unit_row)
+        uh.addWidget(self.unit_error)
+        self.min_score = QSpinBox()
+        self.min_score.setRange(0, 100)
+        self.min_score.setSpecialValueText("Any")
+        self.min_score.setValue(p.min_deal_score)
+        self.min_score.setToolTip("Only deals with at least this Deal Score (0–100)")
+        form.addRow("Minimum discount", disc_row)
+        form.addRow("Max price", self.max_price)
+        form.addRow("Max unit price", unit_host)
+        form.addRow("Min deal score", self.min_score)
+        col.addLayout(form)
+
+        # --- More options ---
+        more = QWidget()
+        form = self._form(more)
+        self.basis = QComboBox()
+        self.basis.addItem("Real discount (checked against history)", "verified")
+        self.basis.addItem("Store's advertised discount", "claimed")
+        self.basis.setCurrentIndex(max(0, self.basis.findData(p.discount_basis)))
+        self.basis.setToolTip("Real discount ignores “was” prices that look inflated. Recommended.")
+        self.preferred = QLineEdit(join_list(p.preferred_brands))
+        self.preferred.setPlaceholderText("Brands you like")
+        self.only_preferred = QCheckBox("Only these brands")
+        self.only_preferred.setChecked(p.only_preferred_brands)
+        brand_row = QHBoxLayout()
+        brand_row.addWidget(self.preferred, 1)
+        brand_row.addWidget(self.only_preferred)
+        self.excluded = QLineEdit(join_list(p.excluded_brands))
+        self.excluded.setPlaceholderText("Brands to never show")
+        self.retailers = QLineEdit(join_list(p.retailers))
+        self.retailers.setPlaceholderText("All stores")
         cond_row = QHBoxLayout()
+        cond_row.setSpacing(14)
         self.conditions = {}
         for c in CONDITIONS:
             cb = QCheckBox(c)
             cb.setChecked(not p.conditions or c in p.conditions)
             self.conditions[c] = cb
             cond_row.addWidget(cb)
-        form.addRow("Allowed conditions", cond_row)
-        layout.addWidget(box)
-
-        # --- Price rules ---
-        box = QGroupBox("3. What counts as a deal")
-        form = QFormLayout(box)
-        disc_row = QHBoxLayout()
-        self.discount = QComboBox()
-        for label, value in DISCOUNT_CHOICES:
-            self.discount.addItem(label, value)
-        self.custom_discount = QSpinBox()
-        self.custom_discount.setRange(1, 100)
-        self.custom_discount.setSuffix("%")
-        preset = self.discount.findData(int(p.min_discount_pct)) if p.min_discount_pct == int(p.min_discount_pct) else -1
-        if preset >= 0:
-            self.discount.setCurrentIndex(preset)
-        else:
-            self.discount.setCurrentIndex(self.discount.findData(-1))
-            self.custom_discount.setValue(int(p.min_discount_pct))
-        self.discount.currentIndexChanged.connect(
-            lambda: self.custom_discount.setVisible(self.discount.currentData() == -1))
-        self.custom_discount.setVisible(self.discount.currentData() == -1)
-        disc_row.addWidget(self.discount)
-        disc_row.addWidget(self.custom_discount)
-        disc_row.addStretch()
-        self.basis = QComboBox()
-        self.basis.addItem("Checked against price history (recommended)", "verified")
-        self.basis.addItem("As the store advertises it", "claimed")
-        self.basis.setCurrentIndex(max(0, self.basis.findData(p.discount_basis)))
-        self.max_price = money_spin(currency=cur)
-        set_spin_optional(self.max_price, p.max_price)
-        unit_row = QHBoxLayout()
-        self.max_unit = money_spin(currency=cur)
-        self.max_unit.setDecimals(3)
-        self.max_unit.setSingleStep(0.05)
-        set_spin_optional(self.max_unit, p.max_unit_price)
-        self.unit = QComboBox()
-        self.unit.addItem("(choose a unit)", None)
-        for family in ctx.catalog.families():
-            for u in ctx.catalog.units_in_family(family):
-                self.unit.addItem(f"per {u.key}  ({family_label(family)})", u.key)
-        idx = self.unit.findData(p.unit_price_unit)
-        self.unit.setCurrentIndex(idx if idx >= 0 else 0)
-        unit_row.addWidget(self.max_unit)
-        unit_row.addWidget(self.unit)
-        self.include_unknown = QCheckBox("Also include products whose unit price can't be calculated")
+        cond_row.addStretch(1)
+        self.include_unknown = QCheckBox("Include items that can't be compared by size")
         self.include_unknown.setChecked(p.include_unknown_unit_price)
         self.max_ship = money_spin(no_limit_text="No limit", currency=cur)
         set_spin_optional(self.max_ship, p.max_shipping)
         self.free_ship = QCheckBox("Free shipping only")
         self.free_ship.setChecked(p.free_shipping_only)
-        self.min_score = QSpinBox()
-        self.min_score.setRange(0, 100)
-        self.min_score.setValue(p.min_deal_score)
-        self.at_low = QCheckBox("Only when at the lowest price seen")
+        ship_row = QHBoxLayout()
+        ship_row.addWidget(self.max_ship, 1)
+        ship_row.addWidget(self.free_ship)
+        self.at_low = QCheckBox("Only at the lowest price ever seen")
         self.at_low.setChecked(p.only_at_historical_low)
-        form.addRow("Minimum discount", disc_row)
-        form.addRow("Discount measured", self.basis)
-        form.addRow("Maximum price", self.max_price)
-        form.addRow("", hint("Total price including shipping, minus coupons. Use this alone (with 'No minimum' "
-                             "discount) to find everything under a certain price."))
-        form.addRow("Maximum unit price", unit_row)
+        form.addRow("Discount type", self.basis)
+        form.addRow("Preferred brands", brand_row)
+        form.addRow("Excluded brands", self.excluded)
+        form.addRow("Stores", self.retailers)
+        form.addRow("Condition", cond_row)
+        form.addRow("Max shipping", ship_row)
         form.addRow("", self.include_unknown)
-        form.addRow("Maximum shipping", self.max_ship)
-        form.addRow("", self.free_ship)
-        form.addRow("Minimum deal score", self.min_score)
         form.addRow("", self.at_low)
-        layout.addWidget(box)
-
-        # --- Notifications & schedule ---
-        box = QGroupBox("4. Notifications and search frequency")
-        grid = QGridLayout(box)
-        self.notify = QCheckBox("Send Windows notifications for this profile")
+        self.notify = QCheckBox("Notify me")
         self.notify.setChecked(p.notify_enabled)
         self.notify_score = QSpinBox()
         self.notify_score.setRange(0, 100)
         self.notify_score.setValue(p.notify_min_score)
         self.notify_score.setPrefix("when score ≥ ")
+        notify_row = QHBoxLayout()
+        notify_row.addWidget(self.notify)
+        notify_row.addWidget(self.notify_score, 1)
         self.interval = QComboBox()
-        for label, minutes in [("Every 30 minutes", 30), ("Every hour", 60), ("Every 3 hours", 180),
-                               ("Every 6 hours", 360), ("Every 12 hours", 720), ("Once a day", 1440)]:
-            self.interval.addItem(label, minutes)
+        for text, minutes in INTERVALS:
+            self.interval.addItem(text, minutes)
         idx = self.interval.findData(p.check_interval_minutes)
         self.interval.setCurrentIndex(idx if idx >= 0 else 3)
-        grid.addWidget(self.notify, 0, 0)
-        grid.addWidget(self.notify_score, 0, 1)
-        grid.addWidget(QLabel("Check for new deals:"), 1, 0)
-        grid.addWidget(self.interval, 1, 1)
-        grid.addWidget(hint("Saved now. Automatic searching and notifications start working in Phase 3. "
-                            "The app will never check a store faster than that store allows."), 2, 0, 1, 2)
-        layout.addWidget(box)
-        layout.addStretch()
+        form.addRow("Alerts", notify_row)
+        form.addRow("Check stores", self.interval)
+        soon = label("Alerts and automatic checks start in a later update.", "caption")
+        form.addRow("", soon)
+        col.addWidget(Collapsible("More options", more, expanded=False))
+        col.addStretch(1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        outer.addWidget(buttons)
+        # --- Footer ---
+        footer = QWidget()
+        footer.setObjectName("DialogFooter")
+        t = theme.current()
+        footer.setStyleSheet(f"#DialogFooter {{ background: {t.surface}; border-top: 1px solid {t.border}; }}")
+        row = QHBoxLayout(footer)
+        row.setContentsMargins(28, 12, 28, 12)
+        self.active = QCheckBox("Profile is on")
+        self.active.setChecked(p.active)
+        self.active.setToolTip("Only deals from profiles that are on appear on the Deals page")
+        row.addWidget(self.active)
+        row.addStretch(1)
+        row.addWidget(button("Cancel", slot=self.reject))
+        save = button("Save profile", "primary", slot=self._save)
+        save.setDefault(True)
+        row.addWidget(save)
+        outer.addWidget(footer)
+
+        self.name.textChanged.connect(lambda: self._set_error(self.name, self.name_error, ""))
+        self.unit.currentIndexChanged.connect(lambda: self._set_error(self.unit, self.unit_error, ""))
+        self.name.setFocus()
+
+    def showEvent(self, event):
+        from .widgets import align_forms
+        align_forms(self)
+        super().showEvent(event)
+
+    @staticmethod
+    def _form(parent=None) -> QFormLayout:
+        form = QFormLayout(parent) if parent else QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(10)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        return form
+
+    @staticmethod
+    def _with_error(field: QWidget, error: QWidget) -> QWidget:
+        host = QWidget()
+        v = QVBoxLayout(host)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
+        v.addWidget(field)
+        v.addWidget(error)
+        return host
+
+    @staticmethod
+    def _set_error(field: QWidget, error_label, text: str):
+        field.setProperty("invalid", "true" if text else "false")
+        repolish(field)
+        error_label.setText(text)
+        error_label.setVisible(bool(text))
 
     def _save(self):
         name = self.name.text().strip()
+        ok = True
         if not name:
-            QMessageBox.warning(self, "Missing name", "Please give the profile a name.")
-            return
-        others = [x for x in self.ctx.profiles.list() if x.name.lower() == name.lower() and x.id != self.profile.id]
-        if others:
-            QMessageBox.warning(self, "Name in use", f"There is already a profile called '{name}'.")
-            return
+            self._set_error(self.name, self.name_error, "Give the profile a name.")
+            ok = False
+        elif any(x.name.lower() == name.lower() and x.id != self.profile.id for x in self.ctx.profiles.list()):
+            self._set_error(self.name, self.name_error, f"You already have a profile called “{name}”.")
+            ok = False
         max_unit = spin_value_or_none(self.max_unit)
         unit = self.unit.currentData()
         if max_unit is not None and not unit:
-            QMessageBox.warning(self, "Choose a unit", "You set a maximum unit price. Please choose the unit "
-                                "(for example 'per lb').")
+            self._set_error(self.unit, self.unit_error, "Choose a unit, e.g. “per lb”.")
+            ok = False
+        if not ok:
+            self.name.setFocus() if self.name_error.isVisible() else self.unit.setFocus()
             return
-        disc = self.discount.currentData()
+        disc = self.discount.value()
         p = self.profile
         p.name, p.active = name, self.active.isChecked()
         p.keywords, p.categories = split_list(self.keywords.text()), split_list(self.categories.text())
@@ -213,100 +287,198 @@ class ProfileDialog(QDialog):
         self.accept()
 
 
-class ProfilesTab(QWidget):
-    HEADERS = ["Active", "Profile", "Keywords", "Categories", "Rules", "Matching deals"]
+# ------------------------------------------------------------------ cards
+def rule_chips(p: SearchProfile, currency: str) -> list[str]:
+    chips = []
+    if p.min_discount_pct:
+        chips.append(f"{p.min_discount_pct:g}%+ off")
+    if p.max_price is not None:
+        chips.append(f"Under {currency}{p.max_price:,.2f}")
+    if p.max_unit_price is not None and p.unit_price_unit:
+        chips.append(f"≤ {currency}{p.max_unit_price:g}/{p.unit_price_unit}")
+    if p.min_deal_score:
+        chips.append(f"Score {p.min_deal_score}+")
+    if p.free_shipping_only:
+        chips.append("Free shipping")
+    if p.only_at_historical_low:
+        chips.append("Lowest price only")
+    return chips or ["Any price"]
 
-    def __init__(self, ctx: AppContext, bus: DataBus, parent=None):
-        super().__init__(parent)
-        self.ctx, self.bus = ctx, bus
-        layout = QVBoxLayout(self)
-        layout.addWidget(hint("A search profile describes what you want and what counts as a deal. You can make as "
-                              "many as you like, for any kind of product. Tick 'Active' to use a profile."))
-        buttons = QHBoxLayout()
-        actions = [("➕ New profile", self.new), ("✏ Edit", self.edit), ("⧉ Duplicate", self.duplicate),
-                   ("⏯ Activate / deactivate", self.toggle), ("🗑 Delete", self.delete)]
-        for label, slot in actions:
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            buttons.addWidget(b)
-        buttons.addStretch()
-        layout.addLayout(buttons)
-        self.table = QTableWidget(0, len(self.HEADERS))
-        self.table.setHorizontalHeaderLabels(self.HEADERS)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.table.doubleClicked.connect(self.edit)
-        self.table.itemChanged.connect(self._active_clicked)
-        layout.addWidget(self.table)
-        bus.changed.connect(self.refresh)
+
+class ProfileCard(Card):
+    def __init__(self, page: "ProfilesPage", p: SearchProfile, matches: int):
+        super().__init__(padding=18, spacing=10, clickable=True)
+        self.page, self.profile = page, p
+        self.setMinimumWidth(290)
+        self.setToolTip("Click to edit")
+        t = theme.current()
+        cur = page.ctx.currency
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        name = label(p.name, "section")
+        name.setStyleSheet("font-size: 12.5pt;")
+        top.addWidget(name, 1)
+        self.switch = ToggleSwitch(p.active, f"Turn {p.name} on or off")
+        self.switch.setToolTip("On: its deals show on the Deals page. Off: they're hidden.")
+        self.switch.toggled.connect(lambda on: page.set_active(p, on))
+        top.addWidget(self.switch)
+        self.body.addLayout(top)
+
+        what = join_list(p.keywords[:4]) + ("…" if len(p.keywords) > 4 else "")
+        if p.categories:
+            what = (what + " · " if what else "") + join_list(p.categories)
+        self.body.addWidget(label(what or "Any product", "caption", wrap=True))
+
+        chips_host = QWidget()
+        chips = FlowLayout(chips_host, 6)
+        for text in rule_chips(p, cur):
+            chips.addWidget(label(text, "pill"))
+        self.body.addWidget(chips_host)
+        self.body.addStretch(1)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(4)
+        if matches:
+            deals = button(f"See {matches} deal{'s' if matches != 1 else ''}  →", "link",
+                           tooltip="See this profile's deals", slot=lambda: page.show_deals(p))
+        else:
+            deals = label("No matching deals yet", "caption")
+        bottom.addWidget(deals)
+        bottom.addStretch(1)
+        more = icon_button("more", f"More actions for {p.name}")
+        more.setPopupMode(more.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(more)
+        menu.addAction(icons.icon("edit", t.text_muted, 16), "Edit…", lambda: page.edit(p))
+        menu.addAction(icons.icon("copy", t.text_muted, 16), "Duplicate", lambda: page.duplicate(p))
+        menu.addSeparator()
+        menu.addAction(icons.icon("trash", t.danger, 16), "Delete", lambda: page.delete(p))
+        more.setMenu(menu)
+        bottom.addWidget(more)
+        self.body.addLayout(bottom)
+        self.clicked.connect(lambda: page.edit(p))
+        if not p.active:
+            name.setStyleSheet(f"font-size: 12.5pt; color: {t.text_subtle};")
+
+
+class ProfilesPage(QWidget):
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.ctx = window.ctx
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(16)
+        self.header = PageHeader("Search profiles", "Tell Deal Hunter what you want. Only profiles that are on "
+                                 "show deals.")
+        self.header.add_action(button("New profile", "primary", "plus", slot=self.new))
+        col.addWidget(self.header)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        col.addWidget(self.scroll, 1)
+        self.cards: list[ProfileCard] = []
+        self._columns = 0
+        window.bus.changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self):
-        self.profiles = self.ctx.profiles.list()
+        profiles = self.ctx.profiles.list()
         deals = self.ctx.evaluate_deals()
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(self.profiles))
-        for r, p in enumerate(self.profiles):
-            active = QTableWidgetItem("Active" if p.active else "Off")
-            active.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            active.setCheckState(Qt.CheckState.Checked if p.active else Qt.CheckState.Unchecked)
-            matches = sum(1 for d in deals if p.id in d.matching_profiles)
-            name = QTableWidgetItem(p.name)
-            font = name.font()
-            font.setBold(True)
-            name.setFont(font)
-            count = QTableWidgetItem(str(matches))
-            count.setFont(font)
-            count.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            items = [active, name, QTableWidgetItem(join_list(p.keywords) or "(any)"),
-                     QTableWidgetItem(join_list(p.categories) or "(any)"),
-                     QTableWidgetItem(p.summary(self.ctx.currency)), count]
-            for c, item in enumerate(items):
-                self.table.setItem(r, c, item)
-        self.table.blockSignals(False)
+        on = sum(1 for p in profiles if p.active)
+        if profiles:
+            self.header.subtitle.setText(f"{on} of {len(profiles)} on. Only profiles that are on show deals.")
+        host = QWidget()
+        if not profiles:
+            v = QVBoxLayout(host)
+            empty = EmptyState("profiles", "No search profiles yet",
+                               "A profile describes what you want, like “Cat food, 50% off or more”.")
+            empty.add_action(button("New profile", "primary", "plus", slot=self.new))
+            empty.add_action(button("Add examples", slot=self._examples))
+            v.addWidget(empty)
+            self.cards = []
+            self.scroll.setWidget(host)
+            return
+        self.cards = [ProfileCard(self, p, sum(1 for d in deals if p.id in d.matching_profiles)) for p in profiles]
+        self._columns = 0
+        self._host = host
+        self._grid = QGridLayout(host)
+        self._grid.setContentsMargins(0, 0, 6, 0)
+        self._grid.setSpacing(14)
+        self.scroll.setWidget(host)
+        self._layout_cards()
 
-    def _selected(self) -> SearchProfile | None:
-        row = self.table.currentRow()
-        if 0 <= row < len(self.profiles):
-            return self.profiles[row]
-        QMessageBox.information(self, "Choose a profile", "Click a profile in the list first.")
-        return None
+    def _layout_cards(self):
+        if not self.cards:
+            return
+        width = max(self.scroll.viewport().width(), 300)
+        columns = max(1, min(4, width // 330))
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for c in self.cards:
+            self._grid.removeWidget(c)
+        for i, c in enumerate(self.cards):
+            self._grid.addWidget(c, i // columns, i % columns)
+        for c in range(4):
+            self._grid.setColumnStretch(c, 1 if c < columns else 0)
+        self._grid.setRowStretch(len(self.cards) // columns + 1, 1)
 
-    def _active_clicked(self, item: QTableWidgetItem):
-        if item.column() == 0:
-            p = self.profiles[item.row()]
-            self.ctx.profiles.set_active(p.id, item.checkState() == Qt.CheckState.Checked)
-            self.bus.changed.emit()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layout_cards()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._columns = 0
+        self._layout_cards()
+
+    # ---------- actions ----------
+    def set_active(self, p: SearchProfile, on: bool):
+        self.ctx.profiles.set_active(p.id, on)
+        self.window.changed()
+        msg = f"“{p.name}” is on. Its deals now show." if on else f"“{p.name}” is off. Its deals are hidden."
+        self.window.notify(msg, "Undo", lambda: (self.ctx.profiles.set_active(p.id, not on), self.window.changed()))
+
+    def show_deals(self, p: SearchProfile):
+        self.window.go_to("deals")
+        self.window.dashboard.show_profile(p.id)
 
     def new(self):
-        if ProfileDialog(self.ctx, None, self).exec():
-            self.bus.changed.emit()
+        dialog = ProfileDialog(self.ctx, None, self)
+        if dialog.exec():
+            self.window.changed()
+            self.window.notify(f"Profile “{dialog.profile.name}” created.")
 
-    def edit(self, *_):
-        p = self._selected()
-        if p and ProfileDialog(self.ctx, p, self).exec():
-            self.bus.changed.emit()
+    def edit(self, p: SearchProfile):
+        fresh = self.ctx.profiles.get(p.id) or p
+        if ProfileDialog(self.ctx, fresh, self).exec():
+            self.window.changed()
+            self.window.notify("Profile saved.")
 
-    def duplicate(self):
-        p = self._selected()
-        if p:
-            self.ctx.profiles.duplicate(p.id)
-            self.bus.changed.emit()
+    def duplicate(self, p: SearchProfile):
+        copy = self.ctx.profiles.duplicate(p.id)
+        self.window.changed()
+        if copy:
+            self.window.notify(f"Created “{copy.name}”.", "Edit", lambda: self.edit(copy))
 
-    def toggle(self):
-        p = self._selected()
-        if p:
-            self.ctx.profiles.set_active(p.id, not p.active)
-            self.bus.changed.emit()
+    def delete(self, p: SearchProfile):
+        snapshot = self.ctx.profiles.get(p.id)
+        self.ctx.profiles.delete(p.id)
+        self.window.changed()
 
-    def delete(self):
-        p = self._selected()
-        if p and QMessageBox.question(self, "Delete profile",
-                                      f"Delete the profile '{p.name}'? Your products and prices are kept.") \
-                == QMessageBox.StandardButton.Yes:
-            self.ctx.profiles.delete(p.id)
-            self.bus.changed.emit()
+        def undo():
+            if snapshot:
+                snapshot.id = None
+                self.ctx.profiles.save(snapshot)
+                self.window.changed()
+        self.window.notify(f"Deleted “{p.name}”. Your products are kept.", "Undo", undo)
+
+    def _examples(self):
+        from ..services import starter_data
+        n = starter_data.add_example_profiles(self.ctx)
+        self.window.changed()
+        self.window.notify(f"Added {n} example profiles.")
+
+
+_unused = (QMessageBox,)

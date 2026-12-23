@@ -6,7 +6,8 @@ from dealhunter.core.models import PriceObservation, Product, SearchProfile
 from dealhunter.data.database import migrate
 from dealhunter.services import starter_data
 from dealhunter.services.app_context import AppContext
-from dealhunter.services.deal_engine import QuickFilters, apply_quick_filters
+from dealhunter.services.deal_engine import (VIEW_ACTIVE, VIEW_ALL, QuickFilters, apply_quick_filters,
+                                             deals_for_view)
 
 
 @pytest.fixture
@@ -83,3 +84,40 @@ def test_price_only_filter(ctx):
 def test_retailer_registry(ctx):
     assert any(c.id == "manual" for c in ctx.connectors)
     assert ctx.connector_errors == []
+
+
+def test_turning_a_profile_off_hides_its_deals(ctx):
+    starter_data.add_example_profiles(ctx)
+    starter_data.add_sample_data(ctx)
+    profiles = ctx.profiles.list()
+    cat = next(p for p in profiles if p.name == "Cat Food")
+    before = deals_for_view(ctx.evaluate_deals(), profiles, VIEW_ACTIVE)
+    assert any(cat.id in d.matching_profiles for d in before.deals)
+
+    ctx.profiles.set_active(cat.id, False)
+    ctx.invalidate()
+    profiles = ctx.profiles.list()
+    after = deals_for_view(ctx.evaluate_deals(), profiles, VIEW_ACTIVE)
+    others_active = {p.id for p in profiles if p.active}
+    for d in after.deals:
+        assert others_active & set(d.matching_profiles), "only deals of ACTIVE profiles may show"
+    assert len(after.deals) < len(before.deals)
+    assert after.hidden == len(ctx.evaluate_deals()) - len(after.deals)
+
+
+def test_all_profiles_off_shows_nothing_but_all_view_shows_everything(ctx):
+    starter_data.add_example_profiles(ctx)
+    starter_data.add_sample_data(ctx)
+    for p in ctx.profiles.list():
+        ctx.profiles.set_active(p.id, False)
+    ctx.invalidate()
+    deals, profiles = ctx.evaluate_deals(), ctx.profiles.list()
+    off = deals_for_view(deals, profiles, VIEW_ACTIVE)
+    assert off.deals == [] and off.reason == "all_off"
+    assert len(deals_for_view(deals, profiles, VIEW_ALL).deals) == len(deals)
+
+
+def test_no_profiles_shows_everything(ctx):
+    starter_data.add_sample_data(ctx)
+    view = deals_for_view(ctx.evaluate_deals(), [], VIEW_ACTIVE)
+    assert len(view.deals) == len(ctx.evaluate_deals()) and view.reason == "no_profiles"

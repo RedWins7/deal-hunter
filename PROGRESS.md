@@ -34,7 +34,7 @@ the next phase starts.
 - [x] Manual product entry, record new prices, price history view/clean-up
 - [x] Settings: currency, display units, custom units, retailer status, sample data
 - [x] Sample data clearly labelled SAMPLE, made-up stores, example.com links, removable
-- [x] 50 automatic tests (all passing in the build environment)
+- [x] 53 automatic tests (all passing in the build environment)
 
 Verified in the build environment (Linux, off-screen): all tests pass; the app starts;
 every screen was rendered and checked by screenshot; adding products and profiles works.
@@ -43,6 +43,18 @@ version of uv; the app ran from that environment and all tests passed.
 **Not yet verified:** running on Windows: the installer, `Deal Hunter.exe` and `Start Deal Hunter.bat`
 (no Windows machine in the build environment; a Wine emulation attempt crashed). The installer is
 unsigned, so Windows SmartScreen shows "Windows protected your PC" (More info → Run anyway).
+
+## Version 0.2.0: design overhaul + profile fix (2026-12-23)
+- [x] Bug: deals of inactive profiles still showed (Deals defaulted to "All products").
+      Now defaults to active profiles; hidden count + "Show all"; 3 new tests.
+- [x] Design system (`ui/theme.py`): WCAG AA contrast checked in light and dark, one accent
+      color, 8 px grid, Windows light/dark following; own line icons (`ui/icons.py`).
+- [x] Reusable components (`ui/widgets.py`): cards, toggle switch, chips, empty states,
+      banners, toasts with Undo, collapsible sections, flow layout, table cell painters.
+- [x] Sidebar navigation; Deals page with summary cards, progressive filters, master-detail
+      panel; profile cards; products list with search; settings that save automatically.
+- [x] Price chart in history; inline form validation; live size detection; remembered layout.
+- [x] Checked with off-screen screenshots in light, dark and at 1100×680.
 
 ## Phase 2: First retailer integration: not started
 - [ ] Choose the first retailer (candidates: Best Buy Products API, eBay Browse API, Kroger API)
@@ -58,7 +70,7 @@ unsigned, so Windows SmartScreen shows "Windows protected your PC" (More info �
 - [ ] Watchlist (products, brands, keywords; target prices; new lows)
 
 ## Phase 4: Expansion: not started
-- [ ] More retailers; better scoring; price-history chart; more filters
+- [ ] More retailers; better scoring; more filters (price-history chart done in 0.2.0)
 
 ## Phase 5: Additional features: not started
 - [ ] Inventory module (optional, setting placeholder exists)

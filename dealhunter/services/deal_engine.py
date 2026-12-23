@@ -166,6 +166,39 @@ def apply_quick_filters(deals: list[Deal], f: QuickFilters) -> list[Deal]:
     return result
 
 
+VIEW_ACTIVE = "active"     # deals matching any ACTIVE profile (the default)
+VIEW_ALL = "all"           # every product, ignoring profiles
+
+
+@dataclass
+class ProfileView:
+    deals: list[Deal]
+    hidden: int = 0            # products left out because no active profile matches them
+    reason: str = ""           # "" | "no_profiles" | "all_off"
+
+
+def deals_for_view(deals: list[Deal], profiles: list[SearchProfile], view) -> ProfileView:
+    """
+    Which deals the dashboard shows for a profile choice:
+      VIEW_ACTIVE  - deals matching at least one ACTIVE profile. Turning a profile
+                     off hides its deals. With no profiles at all, everything shows.
+      VIEW_ALL     - every product
+      <profile id> - deals matching that one profile
+    """
+    if view == VIEW_ALL:
+        return ProfileView(list(deals))
+    if view == VIEW_ACTIVE:
+        if not profiles:
+            return ProfileView(list(deals), reason="no_profiles")
+        active = {p.id for p in profiles if p.active}
+        if not active:
+            return ProfileView([], hidden=len(deals), reason="all_off")
+        shown = [d for d in deals if active & set(d.matching_profiles)]
+        return ProfileView(shown, hidden=len(deals) - len(shown))
+    shown = [d for d in deals if view in d.matching_profiles]
+    return ProfileView(shown, hidden=len(deals) - len(shown))
+
+
 def evaluate(products: list[Product], observations: dict[int, list[PriceObservation]],
              profiles: list[SearchProfile], catalog: UnitCatalog, currency: str = "$",
              now: datetime | None = None) -> list[Deal]:

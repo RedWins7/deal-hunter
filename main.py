@@ -16,7 +16,22 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from dealhunter import APP_NAME, paths
 from dealhunter.services.app_context import AppContext
+from dealhunter.ui import theme
 from dealhunter.ui.main_window import MainWindow
+
+
+def follow_windows_theme(app, ctx, window) -> None:
+    """When the theme is "Match Windows", switch light/dark as soon as Windows does."""
+    def changed(*_):
+        if (ctx.settings.get("theme") or "system") == "system":
+            before = theme.current().name
+            theme.apply(app, "system")
+            if theme.current().name != before:
+                window.rebuild_for_theme()
+    try:
+        app.styleHints().colorSchemeChanged.connect(changed)
+    except AttributeError:
+        pass
 
 
 def setup_logging() -> None:
@@ -47,12 +62,14 @@ def main() -> int:
     sys.excepthook = show_unexpected_error
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyle("Fusion")
     icon = Path(__file__).resolve().parent / "dealhunter" / "ui" / "icon.png"
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
     ctx = AppContext()
+    mode = ctx.settings.get("theme") or "system"
+    theme.apply(app, mode)
     window = MainWindow(ctx)
+    follow_windows_theme(app, ctx, window)
     window.show()
     window.first_run()
     window.updates.start()

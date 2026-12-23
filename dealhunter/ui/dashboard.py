@@ -1,6 +1,12 @@
 """
-The Deals dashboard: every scored deal in a sortable table, with filters on top
-and a plain-language explanation of the selected deal underneath.
+The Deals page.
+
+Layout (top to bottom): title, four summary cards, a search + filter bar,
+then the deal list on the left and the selected deal's details on the right.
+
+What it shows follows the search profiles: by default, only deals that match
+an ACTIVE profile (turning a profile off hides its deals). A note says how many
+products are hidden, with a one-click "Show all".
 """
 
 from __future__ import annotations
@@ -8,36 +14,55 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox, QSplitter,
-                               QTableView, QTextBrowser, QVBoxLayout, QWidget)
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QScrollArea,
+                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView, QVBoxLayout,
+                               QWidget)
 
 from ..core.models import CONDITIONS, source_label
 from ..core.units import format_unit_price
-from ..services.app_context import AppContext
-from ..services.deal_engine import Deal, QuickFilters, apply_quick_filters
-from .common import SAMPLE_BG, SAMPLE_COLOR, DataBus, local_time, money, money_spin, pct, score_colors, spin_value_or_none
-from .product_dialogs import HistoryDialog, PriceDialog
+from ..services.deal_engine import VIEW_ACTIVE, VIEW_ALL, Deal, QuickFilters, apply_quick_filters, deals_for_view
+from . import icons, theme
+from .common import friendly_time, local_time, money, money_spin, pct, spin_value_or_none
+from .product_dialogs import HistoryDialog, PriceDialog, ProductDialog
+from .widgets import (shortcut, FlowLayout, Banner, Card, ChipGroup, EmptyState, PageHeader, ProductCellDelegate, ScorePillDelegate,
+                      StatCard, button, divider, icon_button, label, meter, repolish, score_badge)
 
-COLUMNS = ["", "Product", "Category", "Retailer", "You pay", "'Was' price", "Discount", "Real discount",
-           "Unit price", "Deal score", "Lowest seen", "Link", "Last checked", "Discovered", "Source"]
-COL_IMG, COL_NAME, COL_CAT, COL_RET, COL_PRICE, COL_REF, COL_DISC, COL_REAL, COL_UNIT, COL_SCORE, \
-    COL_LOW, COL_LINK, COL_CHECKED, COL_FOUND, COL_SOURCE = range(len(COLUMNS))
+# ------------------------------------------------------------------ columns
+# (key, title, shown by default, tooltip)
+COLUMNS = [
+    ("product", "Product", True, "Product name, brand and category"),
+    ("score", "Deal score", True, "0–100, higher is better. Click a deal to see why."),
+    ("price", "You pay", True, "Total: price + shipping − coupons"),
+    ("real", "Real discount", True, "Compared with the usual price Deal Hunter has seen.\n"
+                                     "Ignores “was” prices that look inflated."),
+    ("unit", "Unit price", True, "Total cost per unit of size, so different sizes compare fairly"),
+    ("store", "Store", True, ""),
+    ("checked", "Checked", False, "When the price was last recorded"),
+    ("claimed", "Store's discount", False, "The discount the store advertises"),
+    ("was", "“Was” price", False, "The store's original price claim"),
+    ("low", "Lowest seen", False, "The lowest price Deal Hunter has recorded"),
+    ("category", "Category", False, ""),
+    ("source", "Source", False, "Where the price came from"),
+    ("found", "Added", False, "When the product was added"),
+]
+KEYS = [c[0] for c in COLUMNS]
 SORT_ROLE = Qt.ItemDataRole.UserRole + 1
+DEAL_ROLE = Qt.ItemDataRole.UserRole + 2
+NUMERIC = {"price", "real", "unit", "claimed", "was", "low"}
 
-DISCOUNT_PRESETS = [("Any discount", 0), ("10% off or more", 10), ("25% off or more", 25),
-                    ("50% off or more", 50), ("70% off or more", 70), ("90% off or more", 90),
-                    ("Custom…", -1)]
+DISCOUNT_CHIPS = [("Any", 0), ("25%+", 25), ("50%+", 50), ("70%+", 70), ("90%+", 90)]
+PRODUCT_MIN_WIDTH = 240
 
 
 class DealTableModel(QAbstractTableModel):
-    def __init__(self, ctx: AppContext):
+    def __init__(self, ctx):
         super().__init__()
         self.ctx = ctx
         self.deals: list[Deal] = []
-        self.unit_key: str | None = None     # show unit prices in this unit (from a profile)
+        self.unit_key: str | None = None
         self._thumbs: dict[str, QPixmap | None] = {}
 
     def set_deals(self, deals: list[Deal], unit_key: str | None):
@@ -52,20 +77,17 @@ class DealTableModel(QAbstractTableModel):
         return len(COLUMNS)
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return COLUMNS[section]
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.ToolTipRole:
-            return {
-                COL_PRICE: "Total cost: price + shipping − coupons",
-                COL_DISC: "The discount the store advertises, compared with its 'was' price",
-                COL_REAL: "The discount compared with the USUAL price Deal Hunter has actually seen",
-                COL_UNIT: "Total cost (including shipping and coupons) per unit of size",
-                COL_SCORE: "0–100. Higher is better. Select a row to see why.",
-                COL_LOW: "The lowest price Deal Hunter has recorded for this product",
-            }.get(section)
+        if orientation != Qt.Orientation.Horizontal:
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
+            return COLUMNS[section][1]
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return COLUMNS[section][3] or None
+        if role == Qt.ItemDataRole.TextAlignmentRole and KEYS[section] in NUMERIC:
+            return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
 
-    def _unit_price(self, d: Deal):
+    def unit_price(self, d: Deal):
         if self.unit_key:
             value = d.unit_price_in(self.ctx.catalog, self.unit_key)
             if value is not None:
@@ -78,7 +100,7 @@ class DealTableModel(QAbstractTableModel):
             if path and not path.lower().startswith("http") and Path(path).is_file():
                 loaded = QPixmap(path)
                 if not loaded.isNull():
-                    pix = loaded.scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio,
+                    pix = loaded.scaled(72, 72, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                                         Qt.TransformationMode.SmoothTransformation)
             self._thumbs[path] = pix
         return self._thumbs[path]
@@ -87,248 +109,471 @@ class DealTableModel(QAbstractTableModel):
         if not index.isValid():
             return None
         d = self.deals[index.row()]
-        col = index.column()
+        key = KEYS[index.column()]
         cur = self.ctx.currency
         p = d.product
 
+        if role == DEAL_ROLE:
+            return d
+        if role == ProductCellDelegate.ROLE and key == "product":
+            subtitle = " · ".join(x for x in (p.brand, p.category) if x)
+            return {"name": p.name.replace("[SAMPLE] ", ""), "subtitle": subtitle or p.retailer,
+                    "tags": ["SAMPLE"] if d.is_sample else [], "pixmap": self._thumb(p.image)}
+        if role == ScorePillDelegate.ROLE and key == "score":
+            return (d.score.score, d.score.rating)
+
         if role == Qt.ItemDataRole.DisplayRole:
-            unit_value, unit = self._unit_price(d)
+            unit_value, unit = self.unit_price(d)
             return {
-                COL_NAME: p.name,
-                COL_CAT: p.category,
-                COL_RET: p.retailer,
-                COL_PRICE: money(d.total_price, cur),
-                COL_REF: money(d.latest.reference_price, cur) + (" ⚠" if d.reference_check.inflated else ""),
-                COL_DISC: pct(d.claimed_discount),
-                COL_REAL: pct(d.verified_discount) if d.verified_discount is not None else "no history",
-                COL_UNIT: format_unit_price(unit_value, unit, cur),
-                COL_SCORE: f"{d.score.score}  {d.score.rating}",
-                COL_LOW: money(d.stats.lowest, cur) + ("  ★ now" if d.at_historical_low and d.stats.count > 1 else ""),
-                COL_LINK: "Open ↗" if p.url else "",
-                COL_CHECKED: local_time(d.stats.last_checked),
-                COL_FOUND: local_time(p.created_at),
-                COL_SOURCE: source_label(p.source),
-            }.get(col)
+                "price": money(d.total_price, cur),
+                "real": pct(d.verified_discount) if d.verified_discount is not None else "Not enough history",
+                "unit": format_unit_price(unit_value, unit, cur) if unit_value is not None else "—",
+                "store": p.retailer,
+                "checked": friendly_time(d.stats.last_checked),
+                "claimed": pct(d.claimed_discount),
+                "was": money(d.latest.reference_price, cur) + ("  ⚠" if d.reference_check.inflated else ""),
+                "low": money(d.stats.lowest, cur) + ("  ★" if d.at_historical_low and d.stats.count > 1 else ""),
+                "category": p.category,
+                "source": "SAMPLE" if d.is_sample else source_label(p.source),
+                "found": friendly_time(p.created_at),
+            }.get(key)
 
         if role == SORT_ROLE:
-            unit_value, _ = self._unit_price(d)
-            big = float("inf")
+            unit_value, _ = self.unit_price(d)
             return {
-                COL_IMG: 0, COL_NAME: p.name.lower(), COL_CAT: p.category.lower(), COL_RET: p.retailer.lower(),
-                COL_PRICE: d.total_price, COL_REF: d.latest.reference_price or 0,
-                COL_DISC: d.claimed_discount if d.claimed_discount is not None else -1,
-                COL_REAL: d.verified_discount if d.verified_discount is not None else -1,
-                COL_UNIT: unit_value if unit_value is not None else big,
-                COL_SCORE: d.score.score, COL_LOW: d.stats.lowest or 0, COL_LINK: p.url,
-                COL_CHECKED: d.stats.last_checked.timestamp() if d.stats.last_checked else 0,
-                COL_FOUND: p.created_at.timestamp(), COL_SOURCE: p.source,
-            }.get(col)
+                "product": p.name.lower(), "score": d.score.score, "price": d.total_price,
+                "real": d.verified_discount if d.verified_discount is not None else -1,
+                "unit": unit_value if unit_value is not None else float("inf"),
+                "store": p.retailer.lower(),
+                "checked": d.stats.last_checked.timestamp() if d.stats.last_checked else 0,
+                "claimed": d.claimed_discount if d.claimed_discount is not None else -1,
+                "was": d.latest.reference_price or 0, "low": d.stats.lowest or 0,
+                "category": p.category.lower(), "source": p.source, "found": p.created_at.timestamp(),
+            }.get(key)
 
-        if role == Qt.ItemDataRole.DecorationRole and col == COL_IMG:
-            return self._thumb(p.image)
-
-        if role == Qt.ItemDataRole.BackgroundRole:
-            if col == COL_SCORE:
-                return score_colors(d.score.score)[0]
-            if d.is_sample:
-                return SAMPLE_BG
+        t = theme.current()
         if role == Qt.ItemDataRole.ForegroundRole:
-            if col == COL_SCORE:
-                return score_colors(d.score.score)[1]
-            if col == COL_LINK:
-                return Qt.GlobalColor.blue
-            if d.is_sample and col in (COL_NAME, COL_SOURCE):
-                return SAMPLE_COLOR
-        if role == Qt.ItemDataRole.FontRole and col in (COL_PRICE, COL_SCORE, COL_DISC, COL_REAL):
-            font = QFont()
-            font.setBold(True)
-            return font
-        if role == Qt.ItemDataRole.TextAlignmentRole and col in (COL_PRICE, COL_REF, COL_DISC, COL_REAL,
-                                                                 COL_UNIT, COL_LOW):
+            if key == "real" and d.verified_discount is None:
+                from PySide6.QtGui import QColor
+                return QColor(t.text_subtle)
+            if key in ("checked", "store", "category", "found", "source"):
+                from PySide6.QtGui import QColor
+                return QColor(t.text_muted)
+        if role == Qt.ItemDataRole.FontRole:
+            if key == "price" or (key == "real" and d.verified_discount is not None):
+                f = QFont()
+                f.setWeight(QFont.Weight.DemiBold)
+                if key == "price":
+                    f.setPointSizeF(10.5)
+                return f
+        if role == Qt.ItemDataRole.TextAlignmentRole and key in NUMERIC:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.ToolTipRole:
-            if col == COL_REF and d.reference_check.inflated:
-                return "\n".join(d.reference_check.warnings)
-            if col == COL_PRICE:
+            if key == "price":
                 parts = [f"Price {money(d.price, cur)}"]
                 if d.latest.shipping:
                     parts.append(f"+ shipping {money(d.latest.shipping, cur)}")
                 if d.latest.coupon:
                     parts.append(f"− coupon {money(d.latest.coupon, cur)}")
                 return " ".join(parts) + f" = {money(d.total_price, cur)}"
-            if col == COL_LINK:
-                return p.url
-            if col == COL_SOURCE and d.is_sample:
-                return "Demonstration data. These prices are made up and are NOT real."
+            if key == "real":
+                if d.verified_discount is None:
+                    return ("Record a few more price checks so Deal Hunter can learn the usual price.\n"
+                            f"The store claims {pct(d.claimed_discount)} off.")
+                return f"The store claims {pct(d.claimed_discount)} off."
+            if key == "was" and d.reference_check.inflated:
+                return "\n".join(d.reference_check.warnings)
+            if key == "product" and d.is_sample:
+                return "Practice data: this product and its prices are made up."
+            if key == "checked":
+                return local_time(d.stats.last_checked)
         return None
 
 
+class DealProxy(QSortFilterProxyModel):
+    def lessThan(self, left, right):
+        a, b = left.data(SORT_ROLE), right.data(SORT_ROLE)
+        try:
+            return a < b
+        except TypeError:
+            return str(a) < str(b)
+
+
+# ------------------------------------------------------------------ details panel
+class DealDetails(QScrollArea):
+    """The right-hand panel: everything about one deal, in plain language."""
+
+    def __init__(self, page: "Dashboard"):
+        super().__init__()
+        self.page = page
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumWidth(352)
+        self.show_deal(None)
+
+    def show_deal(self, d: Deal | None):
+        card = Card(padding=20, spacing=12)
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        body = card.body
+        t = theme.current()
+        if d is None:
+            empty = EmptyState("deals", "Pick a deal", "Click any row to see why it scored the way it did.")
+            body.addWidget(empty)
+            self.setWidget(self._wrap(card))
+            return
+        cur = self.page.ctx.currency
+        p = d.product
+
+        if d.is_sample:
+            tag = label("SAMPLE · made-up prices", "pillWarning")
+            tag.setToolTip("Practice data. Remove it any time in Settings.")
+            body.addWidget(tag, 0, Qt.AlignmentFlag.AlignLeft)
+        name = label(p.name.replace("[SAMPLE] ", ""), "section", wrap=True)
+        name.setStyleSheet("font-size: 13pt;")
+        body.addWidget(name)
+        meta = " · ".join(x for x in (p.retailer, p.brand, p.category, p.condition if p.condition != "New" else "")
+                          if x)
+        body.addWidget(label(meta, "caption", wrap=True))
+
+        # Price block
+        price_row = QHBoxLayout()
+        price_row.setSpacing(10)
+        price = QLabel(money(d.total_price, cur))
+        price.setStyleSheet("font-size: 22pt; font-weight: 700;")
+        price.setToolTip("Total you pay: price + shipping − coupons")
+        price_row.addWidget(price, 0, Qt.AlignmentFlag.AlignBottom)
+        if d.latest.reference_price and d.latest.reference_price > d.price:
+            was = QLabel(f"<s>{money(d.latest.reference_price, cur)}</s>")
+            was.setProperty("role", "muted")
+            was.setToolTip("The store's “was” price")
+            price_row.addWidget(was, 0, Qt.AlignmentFlag.AlignBottom)
+        price_row.addStretch(1)
+        body.addLayout(price_row)
+
+        pills_host = QWidget()
+        pills = FlowLayout(pills_host, 6)
+        pills.addWidget(score_badge(d.score.score, d.score.rating))
+        if d.verified_discount is not None and d.verified_discount > 0:
+            pills.addWidget(label(f"{d.verified_discount:.0f}% below usual", "pillAccent"))
+        if d.at_historical_low and d.stats.count > 1:
+            pills.addWidget(label("Lowest price seen", "pillAccent"))
+        if d.reference_check.inflated:
+            w = label("“Was” price looks inflated", "pillWarning")
+            w.setToolTip("\n".join(d.reference_check.warnings))
+            pills.addWidget(w)
+        body.addWidget(pills_host)
+
+        unit_value, unit = self.page.model.unit_price(d)
+        facts = QGridLayout()
+        facts.setHorizontalSpacing(16)
+        facts.setVerticalSpacing(6)
+        rows = [
+            ("Unit price", format_unit_price(unit_value, unit, cur) if unit_value is not None else "Can't compare by size"),
+            ("Shipping", "Free" if not d.latest.shipping else money(d.latest.shipping, cur)),
+            ("Lowest seen", money(d.stats.lowest, cur)),
+            ("Price checks", f"{d.stats.count}  ·  {friendly_time(d.stats.last_checked).lower()}"),
+        ]
+        if d.latest.coupon:
+            rows.insert(2, ("Coupon", f"−{money(d.latest.coupon, cur)}"))
+        for r, (k, v) in enumerate(rows):
+            facts.addWidget(label(k, "caption"), r, 0)
+            val = QLabel(v)
+            val.setStyleSheet("font-weight: 600;")
+            facts.addWidget(val, r, 1)
+        facts.setColumnStretch(1, 1)
+        body.addLayout(facts)
+
+        # Actions
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        open_btn = button("Open in store", "primary", "external", slot=self.page.open_link)
+        open_btn.setEnabled(bool(p.url))
+        if not p.url:
+            open_btn.setToolTip("No link saved for this product")
+        actions.addWidget(open_btn)
+        actions.addWidget(button("New price", None, "price", "Record a new price check (Ctrl+R)",
+                                 self.page.record_price))
+        more = icon_button("more", "More actions")
+        more.setPopupMode(more.ToolButtonPopupMode.InstantPopup)
+        more.setMenu(self.page.row_menu(d))
+        actions.addWidget(more)
+        actions.addStretch(1)
+        body.addLayout(actions)
+        body.addWidget(divider())
+
+        # Why
+        if d.score.reasons:
+            body.addWidget(label("Why it's a good deal", "section"))
+            for reason in d.score.reasons:
+                body.addLayout(self._bullet("check", t.primary_text, reason))
+        if d.score.warnings:
+            body.addWidget(label("Good to know", "section"))
+            for warning in d.score.warnings:
+                body.addLayout(self._bullet("warning", t.warning, warning))
+
+        # Breakdown (secondary, so collapsed)
+        from .widgets import Collapsible
+        grid_host = QWidget()
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(4, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        for r, c in enumerate(d.score.components):
+            name_lab = label(c.label, None)
+            name_lab.setToolTip(c.note)
+            grid.addWidget(name_lab, r, 0)
+            grid.addWidget(meter(c.value), r, 1)
+            val = label("—" if c.value is None else f"{c.value * 100:.0f}%", "caption")
+            val.setToolTip(c.note if c.value is not None else "Not enough information yet, so it doesn't count")
+            grid.addWidget(val, r, 2)
+        grid.setColumnStretch(0, 1)
+        body.addWidget(Collapsible("How the score adds up", grid_host, expanded=False))
+        body.addWidget(label(f"Source: {'SAMPLE (made up)' if d.is_sample else source_label(p.source)}", "caption"))
+        self.setWidget(self._wrap(card))
+
+    @staticmethod
+    def _bullet(icon_name: str, color: str, text: str) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        ic = QLabel()
+        ic.setPixmap(icons.pixmap(icon_name, color, 16))
+        ic.setAlignment(Qt.AlignmentFlag.AlignTop)
+        ic.setContentsMargins(0, 2, 0, 0)
+        row.addWidget(ic)
+        row.addWidget(label(text, None, wrap=True), 1)
+        return row
+
+    @staticmethod
+    def _wrap(card: QWidget) -> QWidget:
+        host = QWidget()
+        v = QVBoxLayout(host)
+        v.setContentsMargins(0, 0, 4, 0)
+        v.addWidget(card)
+        v.addStretch(1)
+        return host
+
+
+# ------------------------------------------------------------------ page
 class Dashboard(QWidget):
-    def __init__(self, ctx: AppContext, bus: DataBus, parent=None):
-        super().__init__(parent)
-        self.ctx, self.bus = ctx, bus
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.ctx = window.ctx
         self.all_deals: list[Deal] = []
-        layout = QVBoxLayout(self)
+        self._restoring = False
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(14)
 
-        # Headline
-        self.headline = QLabel()
-        self.headline.setTextFormat(Qt.TextFormat.RichText)
-        self.headline.setStyleSheet("font-size: 15px;")
-        layout.addWidget(self.headline)
+        self.header = PageHeader("Deals", "")
+        self.header.add_action(button("Add product", "primary", "plus", "Add a product you found (Ctrl+N)",
+                                      lambda: self.window.products_page.add()))
+        col.addWidget(self.header)
 
-        # Filters, row 1
-        row1 = QHBoxLayout()
-        self.profile = QComboBox()
-        self.profile.setMinimumWidth(190)
-        self.discount = QComboBox()
-        for label, value in DISCOUNT_PRESETS:
-            self.discount.addItem(label, value)
-        self.custom_discount = QSpinBox()
-        self.custom_discount.setRange(1, 100)
-        self.custom_discount.setSuffix("% off or more")
-        self.custom_discount.setValue(60)
-        self.custom_discount.setVisible(False)
-        self.basis = QComboBox()
-        self.basis.addItem("checked against history", "verified")
-        self.basis.addItem("as the store advertises", "claimed")
-        self.basis.setToolTip("'Checked against history' uses the real discount vs. the usual price when "
-                              "Deal Hunter has one, and ignores 'was' prices that look inflated.")
-        self.max_price = money_spin(currency=ctx.currency)
-        self.max_price.setToolTip("Show only deals at or below this total price, whatever the discount")
+        # Summary cards
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+        self.card_total = StatCard("Deals", "matching your profiles")
+        self.card_great = StatCard("Great or better", "score 75+")
+        self.card_low = StatCard("At lowest price", "cheapest ever seen")
+        self.card_best = StatCard("Best score", "")
+        self.card_total.clicked.connect(self.reset_filters)
+        self.card_great.clicked.connect(lambda: self._toggle_quick("great"))
+        self.card_low.clicked.connect(lambda: self._toggle_quick("low"))
+        self.card_best.clicked.connect(self._select_best)
+        self.card_total.setToolTip("Click to clear all filters")
+        self.card_great.setToolTip("Click to show only deals scoring 75 or more")
+        self.card_low.setToolTip("Click to show only products at their lowest recorded price")
+        self.card_best.setToolTip("Click to select the best deal")
+        for c in (self.card_total, self.card_great, self.card_low, self.card_best):
+            cards.addWidget(c, 1)
+        col.addLayout(cards)
+
+        # Filter bar
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search deals…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setToolTip("Search by name, brand, category or store (Ctrl+F)")
+        self.search.setMinimumWidth(150)
+        self.search.setMaximumWidth(340)
+        self.view = QComboBox()
+        self.view.setToolTip("Which profiles' deals to show")
+        self.view.setMinimumWidth(160)
+        self.chips = ChipGroup(DISCOUNT_CHIPS)
+        self.chips.setToolTip("Minimum real discount (off the usual price)")
+        self.chips.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        disc_label = label("Off:", "caption")
+        disc_label.setToolTip(self.chips.toolTip())
+        self.more_btn = button("Filters", None, "filter", "More filters")
+        self.more_btn.setCheckable(True)
+        self.clear_btn = button("Clear", "link", slot=self.reset_filters)
+        self.clear_btn.setToolTip("Remove every filter")
+        bar.addWidget(self.search, 2)
+        bar.addWidget(self.view)
+        bar.addSpacing(4)
+        bar.addWidget(disc_label)
+        bar.addWidget(self.chips)
+        bar.addStretch(1)
+        bar.addWidget(self.clear_btn)
+        bar.addWidget(self.more_btn)
+        col.addLayout(bar)
+
+        # More filters (hidden until asked for)
+        self.more = Card(padding=14, spacing=8)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
+        self.max_price = money_spin(currency=self.ctx.currency)
+        self.max_price.setToolTip("Only deals at or below this total price")
         self.min_score = QSpinBox()
         self.min_score.setRange(0, 100)
-        self.min_score.setPrefix("Score ≥ ")
-        for w, label in ((self.profile, "Profile:"), (self.discount, "Discount:")):
-            row1.addWidget(QLabel(label))
-            row1.addWidget(w)
-        row1.addWidget(self.custom_discount)
-        row1.addWidget(self.basis)
-        row1.addWidget(QLabel("Max price:"))
-        row1.addWidget(self.max_price)
-        row1.addWidget(self.min_score)
-        row1.addStretch()
-        layout.addLayout(row1)
-
-        # Filters, row 2
-        row2 = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search product, brand, category…")
-        self.search.setClearButtonEnabled(True)
+        self.min_score.setSpecialValueText("Any")
         self.retailer = QComboBox()
         self.condition = QComboBox()
         self.condition.addItem("Any condition", "")
         for c in CONDITIONS:
             self.condition.addItem(c, c)
-        self.free_ship = QCheckBox("Free shipping only")
+        self.basis = QComboBox()
+        self.basis.addItem("Real discount (checked)", "verified")
+        self.basis.addItem("Store's claim", "claimed")
+        self.basis.setToolTip("Real discount compares with prices Deal Hunter has seen and ignores inflated "
+                              "“was” prices. Store's claim uses the advertised discount as-is.")
+        self.custom_discount = QSpinBox()
+        self.custom_discount.setRange(0, 100)
+        self.custom_discount.setSuffix("% off")
+        self.custom_discount.setSpecialValueText("Use chips above")
+        self.custom_discount.setToolTip("Any exact minimum discount, e.g. 60%")
+        self.free_ship = QCheckBox("Free shipping")
         self.at_low = QCheckBox("At lowest price seen")
         self.show_sample = QCheckBox("Show SAMPLE data")
         self.show_sample.setChecked(True)
-        reset = QPushButton("Reset filters")
-        reset.clicked.connect(self.reset_filters)
-        row2.addWidget(self.search, 2)
-        row2.addWidget(self.retailer)
-        row2.addWidget(self.condition)
-        row2.addWidget(self.free_ship)
-        row2.addWidget(self.at_low)
-        row2.addWidget(self.show_sample)
-        row2.addWidget(reset)
-        layout.addLayout(row2)
+        fields = [("Max price", self.max_price), ("Min score", self.min_score), ("Store", self.retailer),
+                  ("Condition", self.condition), ("Discount type", self.basis), ("Exact discount", self.custom_discount)]
+        for i, (text, w) in enumerate(fields):
+            r, c = divmod(i, 3)
+            grid.addWidget(label(text, "caption"), r * 2, c)
+            grid.addWidget(w, r * 2 + 1, c)
+        checks = QHBoxLayout()
+        checks.setSpacing(20)
+        for w in (self.free_ship, self.at_low, self.show_sample):
+            checks.addWidget(w)
+        checks.addStretch(1)
+        self.more.body.addLayout(grid)
+        self.more.body.addLayout(checks)
+        self.more.hide()
+        self.more_btn.toggled.connect(self.more.setVisible)
+        col.addWidget(self.more)
+
+        self.banner = Banner("info")
+        self.banner.action_clicked.connect(self._banner_action)
+        col.addWidget(self.banner)
 
         # Table + details
-        self.model = DealTableModel(ctx)
-        self.proxy = QSortFilterProxyModel()
+        self.model = DealTableModel(self.ctx)
+        self.proxy = DealProxy()
         self.proxy.setSourceModel(self.model)
-        self.proxy.setSortRole(SORT_ROLE)
         self.table = QTableView()
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(COL_SCORE, Qt.SortOrder.DescendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setAlternatingRowColors(False)
-        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setMouseTracking(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(56)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setItemDelegateForColumn(KEYS.index("product"), ProductCellDelegate(self.table))
+        self.table.setItemDelegateForColumn(KEYS.index("score"), ScorePillDelegate(self.table))
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._context_menu)
+        self.table.doubleClicked.connect(lambda _: self.history())
+        self.table.setAccessibleName("Deals list")
         header = self.table.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setSectionsMovable(True)
+        header.setStretchLastSection(False)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._column_menu)
+        header.setToolTip("Right-click to choose columns")
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
-        header.resizeSection(COL_IMG, 48)
-        self.table.doubleClicked.connect(self._double_clicked)
-        self.table.selectionModel().selectionChanged.connect(self._show_details)
+        widths = {"score": 128, "price": 86, "real": 104, "unit": 104, "store": 120, "checked": 104,
+                  "claimed": 120, "was": 110, "low": 110, "category": 130, "source": 110, "found": 110}
+        for k, w in widths.items():
+            header.resizeSection(KEYS.index(k), w)
+        for i, c in enumerate(COLUMNS):
+            self.table.setColumnHidden(i, not c[2])
+        self.table.sortByColumn(KEYS.index("score"), Qt.SortOrder.DescendingOrder)
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.table.viewport().installEventFilter(self)
+        header.sectionResized.connect(self._fit_product_column)
 
-        details = QWidget()
-        dl = QVBoxLayout(details)
-        dl.setContentsMargins(0, 0, 0, 0)
-        self.details = QTextBrowser()
-        self.details.setOpenExternalLinks(True)
-        buttons = QHBoxLayout()
-        self.open_btn = QPushButton("Open product page")
-        self.price_btn = QPushButton("Record new price")
-        self.history_btn = QPushButton("Price history")
-        self.open_btn.clicked.connect(self._open_link)
-        self.price_btn.clicked.connect(self._record_price)
-        self.history_btn.clicked.connect(self._history)
-        for b in (self.open_btn, self.price_btn, self.history_btn):
-            buttons.addWidget(b)
-        buttons.addStretch()
-        dl.addLayout(buttons)
-        dl.addWidget(self.details)
+        self.empty = EmptyState("deals", "", "")
+        self.list_stack = QStackedWidget()
+        self.list_stack.addWidget(self.table)
+        self.list_stack.addWidget(self.empty)
 
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.addWidget(self.table)
-        splitter.addWidget(details)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
-        layout.addWidget(splitter, 1)
+        self.details = DealDetails(self)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.addWidget(self.list_stack)
+        self.splitter.addWidget(self.details)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setSizes([1000, 352])
+        col.addWidget(self.splitter, 1)
 
-        for signal in (self.profile.currentIndexChanged, self.basis.currentIndexChanged,
-                       self.max_price.valueChanged, self.min_score.valueChanged, self.search.textChanged,
-                       self.retailer.currentIndexChanged, self.condition.currentIndexChanged,
-                       self.free_ship.toggled, self.at_low.toggled, self.show_sample.toggled,
-                       self.custom_discount.valueChanged):
+        # Live filtering (search waits until typing pauses)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(180)
+        self._search_timer.timeout.connect(self.apply_filters)
+        self.search.textChanged.connect(self._search_timer.start)
+        for signal in (self.view.currentIndexChanged, self.basis.currentIndexChanged, self.max_price.valueChanged,
+                       self.min_score.valueChanged, self.retailer.currentIndexChanged,
+                       self.condition.currentIndexChanged, self.free_ship.toggled, self.at_low.toggled,
+                       self.show_sample.toggled, self.custom_discount.valueChanged, self.chips.changed):
             signal.connect(self.apply_filters)
-        self.discount.currentIndexChanged.connect(self._discount_changed)
-        bus.changed.connect(self.refresh)
+        window.bus.changed.connect(self.refresh)
+        shortcut("Ctrl+R", self, self.record_price)
+        shortcut(Qt.Key.Key_Return, self.table, self.history)
+        shortcut(Qt.Key.Key_Delete, self.table, self.delete)
         self.refresh()
 
-    # ---------- loading & filtering ----------
+    # ---------- data ----------
     def refresh(self):
+        selected = self.selected_deal()
         self.all_deals = self.ctx.evaluate_deals()
-        self._fill_combo(self.profile, [("All products", None), ("Any active profile", "active")] +
-                         [(f"{p.name}{'' if p.active else ' (inactive)'}", p.id) for p in self.ctx.profiles.list()])
+        profiles = self.ctx.profiles.list()
+        active = sum(1 for p in profiles if p.active)
+        items = [(f"Active profiles ({active})" if profiles else "All products", VIEW_ACTIVE),
+                 ("All products", VIEW_ALL)] if profiles else [("All products", VIEW_ACTIVE)]
+        items += [(p.name + ("" if p.active else "  (off)"), p.id) for p in profiles]
+        self._fill_combo(self.view, items)
         retailers = sorted({d.product.retailer for d in self.all_deals if d.product.retailer}, key=str.lower)
-        self._fill_combo(self.retailer, [("All retailers", "")] + [(r, r) for r in retailers])
-        self.apply_filters()
+        self._fill_combo(self.retailer, [("Any store", "")] + [(r, r) for r in retailers])
+        self.apply_filters(keep=selected.product.id if selected else None)
 
     @staticmethod
     def _fill_combo(combo: QComboBox, items):
         current = combo.currentData()
         combo.blockSignals(True)
         combo.clear()
-        for label, data in items:
-            combo.addItem(label, data)
+        for text, data in items:
+            combo.addItem(text, data)
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
 
-    def _discount_changed(self):
-        self.custom_discount.setVisible(self.discount.currentData() == -1)
-        self.apply_filters()
-
-    def reset_filters(self):
-        for w in (self.profile, self.discount, self.basis, self.retailer, self.condition):
-            w.setCurrentIndex(0)
-        self.max_price.setValue(0)
-        self.min_score.setValue(0)
-        self.search.clear()
-        self.free_ship.setChecked(False)
-        self.at_low.setChecked(False)
-        self.show_sample.setChecked(True)
-
     def current_filters(self) -> QuickFilters:
-        disc = self.discount.currentData()
+        minimum = self.custom_discount.value() or self.chips.value()
         return QuickFilters(
-            min_discount=self.custom_discount.value() if disc == -1 else float(disc or 0),
+            min_discount=float(minimum or 0),
             discount_basis=self.basis.currentData(),
             max_price=spin_value_or_none(self.max_price),
             min_score=self.min_score.value(),
@@ -339,114 +584,321 @@ class Dashboard(QWidget):
             at_historical_low_only=self.at_low.isChecked(),
             show_sample=self.show_sample.isChecked())
 
-    def apply_filters(self):
-        deals = self.all_deals
-        choice = self.profile.currentData()
-        unit_key = None
-        profile_name = None
-        if choice == "active":
-            active = {p.id for p in self.ctx.profiles.list() if p.active}
-            deals = [d for d in deals if active & set(d.matching_profiles)]
-        elif choice is not None:
-            profile = self.ctx.profiles.get(choice)
-            if profile:
-                deals = [d for d in deals if profile.id in d.matching_profiles]
-                unit_key = profile.unit_price_unit
-                profile_name = profile.name
-        shown = apply_quick_filters(deals, self.current_filters())
+    def _active_filter_count(self) -> int:
+        f = self.current_filters()
+        return sum([bool(f.min_discount), f.max_price is not None, bool(f.min_score), bool(f.retailer),
+                    bool(f.condition), bool(f.text), f.free_shipping_only, f.at_historical_low_only,
+                    not f.show_sample, f.discount_basis != "verified"])
+
+    def apply_filters(self, *_, keep: int | None = None):
+        if self._restoring:
+            return
+        if keep is None and (d := self.selected_deal()):
+            keep = d.product.id
+        profiles = self.ctx.profiles.list()
+        view_value = self.view.currentData()
+        view = deals_for_view(self.all_deals, profiles, view_value if view_value is not None else VIEW_ACTIVE)
+        unit_key, profile = None, None
+        if view_value not in (VIEW_ACTIVE, VIEW_ALL, None):
+            profile = self.ctx.profiles.get(view_value)
+            unit_key = profile.unit_price_unit if profile else None
+        shown = apply_quick_filters(view.deals, self.current_filters())
         self.model.set_deals(shown, unit_key)
-        self.table.resizeColumnsToContents()
-        self.table.horizontalHeader().resizeSection(COL_IMG, 48)
-        self.table.horizontalHeader().setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
-        self._update_headline(shown, profile_name)
-        self.details.setHtml(self._empty_details_html())
 
-    def _update_headline(self, shown: list[Deal], profile_name: str | None):
-        total = len(self.all_deals)
-        if total == 0:
-            self.headline.setText("<b>No products yet.</b> Go to <b>My Products</b> and click "
-                                  "<b>Add product</b>, or load sample data in <b>Settings</b>.")
-            return
-        best = max((d.score.score for d in shown), default=None)
+        # header subtitle
+        active = [p for p in profiles if p.active]
+        if view_value == VIEW_ALL or not profiles:
+            sub = "Every product you've added"
+        elif profile is not None:
+            sub = f"Deals matching “{profile.name}”" + ("" if profile.active else " (this profile is off)")
+        elif not active:
+            sub = "All search profiles are off"
+        else:
+            names = ", ".join(p.name for p in active[:3]) + ("…" if len(active) > 3 else "")
+            sub = f"From your active profiles: {names}"
+        self.header.subtitle.setText(sub)
+
+        # filter-state controls
+        n = self._active_filter_count()
+        self.clear_btn.setVisible(n > 0 or view_value not in (VIEW_ACTIVE, None))
+        self.more_btn.setText(f"Filters ({n})" if n else "Filters")
+
+        self._update_cards(shown)
+        self._update_banner(view, view_value, profile)
+        self._update_empty(shown, view)
+        self._restore_selection(keep)
+        self.window.save_state_soon()
+
+    def _update_cards(self, shown: list[Deal]):
         great = sum(1 for d in shown if d.score.score >= 75)
-        samples = sum(1 for d in shown if d.is_sample)
-        text = f"Showing <b>{len(shown)}</b> of {total} products"
-        if profile_name:
-            text += f" matching profile <b>{html.escape(profile_name)}</b>"
-        if best is not None:
-            text += f" · best score <b>{best}</b> · <b>{great}</b> rated Great or better"
-        if samples:
-            text += (f" · <span style='color:#B45309'><b>{samples} SAMPLE</b> (made-up prices, "
-                     f"for practice only)</span>")
-        self.headline.setText(text)
+        low = sum(1 for d in shown if d.at_historical_low and d.stats.count > 1)
+        best = max(shown, key=lambda d: d.score.score, default=None)
+        self.card_total.set(str(len(shown)), "shown now")
+        self.card_great.set(str(great))
+        self.card_low.set(str(low))
+        if best:
+            self.card_best.set(str(best.score.score), best.product.name.replace("[SAMPLE] ", ""))
+        else:
+            self.card_best.set("—", "")
+        f = self.current_filters()
+        self.card_great.set_active(f.min_score >= 75)
+        self.card_low.set_active(f.at_historical_low_only)
 
-    # ---------- details ----------
-    def selected_deal(self) -> Deal | None:
-        rows = self.table.selectionModel().selectedRows()
-        if not rows:
-            return None
-        return self.model.deals[self.proxy.mapToSource(rows[0]).row()]
+    def _update_banner(self, view, view_value, profile):
+        self._banner_kind = None
+        if view.reason == "all_off" and self.all_deals:
+            self._banner_kind = "profiles"
+            self.banner.show_message("All your search profiles are turned off, so no deals are shown.",
+                                     "Manage profiles")
+        elif view_value == VIEW_ACTIVE and view.hidden:
+            self._banner_kind = "all"
+            n = view.hidden
+            self.banner.show_message(f"{n} product{'s' if n != 1 else ''} hidden: "
+                                     f"{'they don’t' if n != 1 else 'it doesn’t'} match an active profile.",
+                                     "Show all")
+        elif profile is not None and not profile.active:
+            self._banner_kind = "turn_on"
+            self.banner.show_message(f"“{profile.name}” is turned off.", "Turn it on")
+        else:
+            self.banner.hide()
 
-    @staticmethod
-    def _empty_details_html() -> str:
-        return "<p style='color:#6B7280'>Click a row to see why it got its score.</p>"
+    def _banner_action(self):
+        kind = getattr(self, "_banner_kind", None)
+        if kind == "profiles":
+            self.window.go_to("profiles")
+        elif kind == "all":
+            self.view.setCurrentIndex(max(0, self.view.findData(VIEW_ALL)))
+        elif kind == "turn_on":
+            pid = self.view.currentData()
+            self.ctx.profiles.set_active(pid, True)
+            self.window.changed()
+            self.window.notify("Profile turned on.")
 
-    def _show_details(self):
-        d = self.selected_deal()
-        for b in (self.open_btn, self.price_btn, self.history_btn):
-            b.setEnabled(d is not None)
-        if d is None:
-            self.details.setHtml(self._empty_details_html())
+    def _update_empty(self, shown, view):
+        self.empty.clear_actions()
+        if shown:
+            self.list_stack.setCurrentIndex(0)
             return
-        self.open_btn.setEnabled(bool(d.product.url))
-        cur = self.ctx.currency
-        bg, fg = score_colors(d.score.score)
-        e = html.escape
-        parts = [f"<h3 style='margin:0'>{e(d.product.name)}</h3>"]
-        if d.is_sample:
-            parts.append("<p style='color:#B45309'><b>SAMPLE DATA:</b> this product and its prices are made up "
-                         "for demonstration. They are not real.</p>")
-        parts.append(
-            f"<p><span style='background:{bg.name()};color:{fg.name()};padding:2px 8px;font-size:16px'>"
-            f"<b>Deal Score {d.score.score}/100 · {d.score.rating}</b></span> &nbsp; "
-            f"<b>{money(d.total_price, cur)}</b> at {e(d.product.retailer)} · {e(source_label(d.product.source))}</p>")
-        if d.score.reasons:
-            parts.append("<p><b>Why it's a good deal:</b></p><ul>" +
-                         "".join(f"<li>✅ {e(r)}</li>" for r in d.score.reasons) + "</ul>")
-        if d.score.warnings:
-            parts.append("<p><b>Things to know:</b></p><ul>" +
-                         "".join(f"<li>⚠ {e(w)}</li>" for w in d.score.warnings) + "</ul>")
-        rows = "".join(
-            f"<tr><td>{e(c.label)}</td><td align='right'>{c.weight}</td>"
-            f"<td align='right'><b>{'—' if c.value is None else f'{c.value * 100:.0f}%'}</b></td>"
-            f"<td>{e(c.note)}</td></tr>" for c in d.score.components)
-        parts.append("<p><b>Score breakdown</b> (parts marked — couldn't be calculated yet and don't count):</p>"
-                     "<table cellspacing='0' cellpadding='3' border='1' style='border-color:#ddd'>"
-                     "<tr><th align='left'>Part</th><th>Weight</th><th>Marks</th><th align='left'>Details</th></tr>"
-                     f"{rows}</table>")
-        self.details.setHtml("".join(parts))
+        self.list_stack.setCurrentIndex(1)
+        if not self.all_deals:
+            self.empty.set_text("No products yet", "Add a product you found at any store, and Deal Hunter "
+                                "will score how good the deal really is.")
+            self.empty.add_action(button("Add product", "primary", "plus",
+                                         slot=lambda: self.window.products_page.add()))
+            self.empty.add_action(button("Try practice data", slot=self._add_samples))
+        elif view.reason == "all_off":
+            self.empty.set_text("All profiles are off", "Turn on a search profile to see its deals.")
+            self.empty.add_action(button("Manage profiles", "primary", slot=lambda: self.window.go_to("profiles")))
+            self.empty.add_action(button("Show all products", slot=self._show_all))
+        elif self._active_filter_count():
+            self.empty.set_text("No deals match these filters", "Try a smaller discount or fewer filters.")
+            self.empty.add_action(button("Clear filters", "primary", slot=self.reset_filters))
+        else:
+            self.empty.set_text("No deals here yet", "None of your products match this profile right now.")
+            self.empty.add_action(button("Show all products", "primary", slot=self._show_all))
+
+    def _show_all(self):
+        self.view.setCurrentIndex(max(0, self.view.findData(VIEW_ALL)))
+
+    def _add_samples(self):
+        from ..services import starter_data
+        starter_data.add_example_profiles(self.ctx)
+        n = starter_data.add_sample_data(self.ctx)
+        self.window.changed()
+        self.window.notify(f"Added {n} SAMPLE products with made-up prices for practice.")
+
+    def reset_filters(self):
+        self._restoring = True
+        self.view.setCurrentIndex(0)
+        self.chips.set_value(0)
+        for w in (self.basis, self.retailer, self.condition):
+            w.setCurrentIndex(0)
+        self.max_price.setValue(0)
+        self.min_score.setValue(0)
+        self.custom_discount.setValue(0)
+        self.search.clear()
+        self.free_ship.setChecked(False)
+        self.at_low.setChecked(False)
+        self.show_sample.setChecked(True)
+        self._restoring = False
+        self.apply_filters()
+
+    def _toggle_quick(self, which: str):
+        if which == "great":
+            self.min_score.setValue(0 if self.min_score.value() >= 75 else 75)
+        else:
+            self.at_low.setChecked(not self.at_low.isChecked())
+
+    def _select_best(self):
+        if self.proxy.rowCount():
+            self.table.sortByColumn(KEYS.index("score"), Qt.SortOrder.DescendingOrder)
+            self.table.selectRow(0)
+            self.table.setFocus()
+
+    def show_profile(self, profile_id: int):
+        """Called from the Profiles page: show one profile's deals."""
+        self.reset_filters()
+        idx = self.view.findData(profile_id)
+        if idx >= 0:
+            self.view.setCurrentIndex(idx)
+
+    # ---------- product column: fill spare room, but never narrower than PRODUCT_MIN_WIDTH ----------
+    def eventFilter(self, obj, event):
+        from PySide6.QtCore import QEvent
+        if obj is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            self._fit_product_column()
+        return super().eventFilter(obj, event)
+
+    def _fit_product_column(self, *args):
+        if getattr(self, "_fitting", False) or (args and args[0] == KEYS.index("product")):
+            return
+        self._fitting = True
+        try:
+            header = self.table.horizontalHeader()
+            pi = KEYS.index("product")
+            others = sum(header.sectionSize(i) for i in range(len(KEYS)) if i != pi and not header.isSectionHidden(i))
+            header.resizeSection(pi, max(PRODUCT_MIN_WIDTH, self.table.viewport().width() - others))
+        finally:
+            self._fitting = False
+
+    # ---------- selection ----------
+    def selected_deal(self) -> Deal | None:
+        if not hasattr(self, "table"):
+            return None
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].data(DEAL_ROLE) if rows else None
+
+    def _restore_selection(self, product_id: int | None):
+        if product_id is not None:
+            for r in range(self.proxy.rowCount()):
+                d = self.proxy.index(r, 0).data(DEAL_ROLE)
+                if d.product.id == product_id:
+                    self.table.selectRow(r)
+                    return
+        self.table.clearSelection()
+        self.details.show_deal(None)
+
+    def _selection_changed(self):
+        self.details.show_deal(self.selected_deal())
+
+    # ---------- menus ----------
+    def row_menu(self, d: Deal) -> QMenu:
+        t = theme.current()
+        menu = QMenu(self)
+        items = [("external", "Open in store", self.open_link, bool(d.product.url)),
+                 ("price", "Record new price…", self.record_price, True),
+                 ("history", "Price history", self.history, True),
+                 ("edit", "Edit product…", self.edit, True)]
+        for icon_name, text, slot, enabled in items:
+            act = menu.addAction(icons.icon(icon_name, t.text_muted, 16), text, slot)
+            act.setEnabled(enabled)
+        menu.addSeparator()
+        menu.addAction(icons.icon("trash", t.danger, 16), "Delete product", self.delete)
+        return menu
+
+    def _context_menu(self, pos):
+        index = self.table.indexAt(pos)
+        if not index.isValid():
+            return
+        self.table.selectRow(index.row())
+        d = self.selected_deal()
+        if d:
+            self.row_menu(d).exec(self.table.viewport().mapToGlobal(pos))
+
+    def _column_menu(self, pos):
+        menu = QMenu(self)
+        menu.addSection("Show columns")
+        for i, (key, title, _, _) in enumerate(COLUMNS):
+            if key == "product":
+                continue
+            act = QAction(title, menu)
+            act.setCheckable(True)
+            act.setChecked(not self.table.isColumnHidden(i))
+            act.toggled.connect(lambda on, i=i: (self.table.setColumnHidden(i, not on), self._fit_product_column(),
+                                                 self.window.save_state_soon()))
+            menu.addAction(act)
+        menu.addSeparator()
+        menu.addAction("Reset columns", self._reset_columns)
+        menu.exec(self.table.horizontalHeader().mapToGlobal(pos))
+
+    def _reset_columns(self):
+        for i, c in enumerate(COLUMNS):
+            self.table.setColumnHidden(i, not c[2])
+            self.table.horizontalHeader().moveSection(self.table.horizontalHeader().visualIndex(i), i)
+        self.window.save_state_soon()
 
     # ---------- actions ----------
-    def _double_clicked(self, index):
-        if self.proxy.mapToSource(index).column() == COL_LINK:
-            self._open_link()
-        else:
-            self._history()
-
-    def _open_link(self):
+    def open_link(self):
         d = self.selected_deal()
         if d and d.product.url:
             QDesktopServices.openUrl(QUrl(d.product.url))
 
-    def _record_price(self):
+    def record_price(self):
         d = self.selected_deal()
-        if d and PriceDialog(self.ctx, d.product, self).exec():
-            self.bus.changed.emit()
+        if d is None:
+            self.window.notify("Select a deal first.")
+            return
+        if PriceDialog(self.ctx, d.product, self).exec():
+            self.window.changed()
+            self.window.notify("Price saved. The score has been updated.")
 
-    def _history(self):
+    def history(self):
         d = self.selected_deal()
         if d:
             dialog = HistoryDialog(self.ctx, d.product, self)
             dialog.exec()
             if dialog.changed:
-                self.bus.changed.emit()
+                self.window.changed()
+
+    def edit(self):
+        d = self.selected_deal()
+        if d and ProductDialog(self.ctx, d.product, self).exec():
+            self.window.changed()
+            self.window.notify("Product saved.")
+
+    def delete(self):
+        d = self.selected_deal()
+        if d:
+            self.window.products_page.delete_product(d.product)
+
+    # ---------- remembering choices ----------
+    def save_state(self) -> dict:
+        header = self.table.horizontalHeader()
+        return {
+            "deals_header": bytes(header.saveState().toHex()).decode(),
+            "deals_splitter": bytes(self.splitter.saveState().toHex()).decode(),
+            "deals_hidden_cols": [KEYS[i] for i in range(len(KEYS)) if self.table.isColumnHidden(i)],
+            "deals_filters": {
+                "view": self.view.currentData() if self.view.currentData() in (VIEW_ACTIVE, VIEW_ALL) else VIEW_ACTIVE,
+                "chip": self.chips.value(), "more_open": self.more_btn.isChecked(),
+                "show_sample": self.show_sample.isChecked(), "basis": self.basis.currentData(),
+            },
+        }
+
+    def restore_state(self, state: dict):
+        from PySide6.QtCore import QByteArray
+        self._restoring = True
+        try:
+            if state.get("deals_header"):
+                self.table.horizontalHeader().restoreState(QByteArray.fromHex(state["deals_header"].encode()))
+                self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            if state.get("deals_splitter"):
+                self.splitter.restoreState(QByteArray.fromHex(state["deals_splitter"].encode()))
+            if "deals_hidden_cols" in state:
+                hidden = set(state["deals_hidden_cols"])
+                for i, k in enumerate(KEYS):
+                    self.table.setColumnHidden(i, k in hidden and k != "product")
+            f = state.get("deals_filters") or {}
+            if f:
+                idx = self.view.findData(f.get("view", VIEW_ACTIVE))
+                self.view.setCurrentIndex(max(0, idx))
+                self.chips.set_value(f.get("chip", 0))
+                self.more_btn.setChecked(bool(f.get("more_open")))
+                self.show_sample.setChecked(f.get("show_sample", True))
+                self.basis.setCurrentIndex(max(0, self.basis.findData(f.get("basis", "verified"))))
+        finally:
+            self._restoring = False
+        self.apply_filters()
+
+
+_unused = (html, QFormLayout, QFrame, QMessageBox, repolish)

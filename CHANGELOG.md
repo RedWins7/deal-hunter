@@ -1,5 +1,19 @@
 # What's new in Deal Hunter
 
+## 0.2.0
+- **Fixed:** turning a search profile off now hides its deals right away. The Deals page shows
+  deals from your active profiles, with a note and a "Show all" link for the rest.
+- **All-new look:** sidebar navigation, summary cards, cleaner tables, and a details panel that
+  explains each deal in plain words.
+- **Light and dark mode**, following your Windows setting (change it in Settings).
+- **Price chart** in each product's price history.
+- **Undo** after deleting a product or profile, or turning a profile off.
+- Profiles are now cards with an on/off switch and a "See deals" link.
+- Simpler forms: the size is read automatically as you type, mistakes are shown next to the
+  field, and rarely used options are tucked under "More options".
+- Settings save automatically. The app remembers your filters, columns and window size.
+- Keyboard shortcuts: Ctrl+1–4 pages, Ctrl+F search, Ctrl+N add product, Ctrl+R new price.
+
 ## 0.1.2
 - First release on GitHub.
 - Deal Hunter now **updates itself automatically**: new versions download in the background,
