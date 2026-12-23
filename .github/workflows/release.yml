@@ -24,7 +24,17 @@ jobs:
       - name: Get the code
         uses: actions/checkout@v4
 
+      - name: Skip if this version is already built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' 2>/dev/null | grep -q '^SHA256SUMS.txt$'; then
+            echo "Installer already published for $GITHUB_REF_NAME - nothing to do."
+            echo "SKIP=yes" >> "$GITHUB_ENV"
+          fi
+
       - name: Install build tools (NSIS, MinGW, uv)
+        if: env.SKIP != 'yes'
         run: |
           sudo apt-get update
           sudo apt-get install -y nsis gcc-mingw-w64-x86-64
@@ -33,6 +43,7 @@ jobs:
           echo "/tmp/uv-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
 
       - name: Check the tag matches the app version
+        if: env.SKIP != 'yes'
         run: |
           VERSION=$(python3 -c "import re;print(re.search(r'APP_VERSION = \"([0-9.]+)', open('dealhunter/__init__.py').read()).group(1))")
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -41,15 +52,18 @@ jobs:
           fi
 
       - name: Run the automatic tests
+        if: env.SKIP != 'yes'
         run: |
           uv venv --python 3.13 .venv
           uv pip install --python .venv/bin/python -r requirements-dev.txt
           .venv/bin/python -m pytest -q tests
 
       - name: Build the Windows installer
+        if: env.SKIP != 'yes'
         run: installer/build_installer.sh
 
       - name: Create checksums and release notes
+        if: env.SKIP != 'yes'
         run: |
           cd installer/dist
           sha256sum "DealHunter-Setup-$VERSION.exe" > SHA256SUMS.txt
@@ -58,6 +72,7 @@ jobs:
           [ -s release-notes.md ] || echo "Deal Hunter $VERSION" > release-notes.md
 
       - name: Publish the installer on the release
+        if: env.SKIP != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
