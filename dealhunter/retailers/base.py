@@ -19,6 +19,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,9 @@ class RetailerOffer:
     condition: str = "New"
     quantity_text: str = ""
     retailer_product_id: str = ""
+    expired: bool = False               # the deal has ended (the app drops it)
+    posted_at: datetime | None = None   # when a deal site's post was published
+    votes: int | None = None            # a deal site's community score (thumbs up minus down)
 
 
 class RetailerError(Exception):
@@ -75,6 +79,19 @@ class RetailerConnector(ABC):
     @abstractmethod
     def search(self, query: str, max_results: int = 25) -> list[RetailerOffer]:
         """Search the retailer for a keyword and return offers."""
+
+    has_details: bool = False       # True if details() can fill in more (list price, expired …)
+
+    def details(self, offer: RetailerOffer) -> RetailerOffer:
+        """Look up more about one offer (e.g. its deal page). Default: nothing more to add."""
+        return offer
+
+    def safe_details(self, offer: RetailerOffer) -> tuple[RetailerOffer, str | None]:
+        try:
+            return self.details(offer), None
+        except Exception as exc:
+            log.warning("Details failed for %s %s: %s", self.id, offer.url, exc)
+            return offer, str(exc)
 
     def safe_search(self, query: str, max_results: int = 25) -> tuple[list[RetailerOffer], str | None]:
         """Like search(), but never crashes the app: returns (offers, error message)."""

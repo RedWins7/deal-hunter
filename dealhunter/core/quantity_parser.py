@@ -55,7 +55,7 @@ def _build_unit_regex(catalog: UnitCatalog) -> tuple[str, dict]:
     # Longest first, so "fl oz" wins over "oz", and "lbs" over "lb".
     names = sorted(spellings, key=len, reverse=True)
     alternation = "|".join(re.escape(n) for n in names)
-    return rf"(?<![a-z])(?:{alternation})(?![a-z])", spellings
+    return rf"(?<![a-z])(?:{alternation})(?![a-z0-9])", spellings
 
 
 def parse_quantity(text: str, catalog: UnitCatalog | None = None) -> ParsedQuantity | None:
@@ -70,13 +70,13 @@ def parse_quantity(text: str, catalog: UnitCatalog | None = None) -> ParsedQuant
         return spellings.get(match_text.lower().strip())
 
     # 1) "24 x 5.5 oz"  or  "5.5 oz x 24"
-    multi = re.search(rf"(?<![\d.,$])(\d+)\s*x\s*({_NUMBER})\s*-?\s*({unit_re})", lowered)
+    multi = re.search(rf"(?<![\w.,$])(\d+)\s*x\s*({_NUMBER})\s*-?\s*({unit_re})", lowered)
     if multi:
         count, amount, unit = int(multi.group(1)), _to_float(multi.group(2)), unit_of(multi.group(3))
         if unit and count > 0:
             return ParsedQuantity(count * amount, unit.key, "high",
                                   f"Found '{multi.group(0).strip()}' = {count} × {amount:g} {unit.key}")
-    multi_rev = re.search(rf"(?<![\d.,$])({_NUMBER})\s*-?\s*({unit_re})\s*x\s*(\d+)(?![\d.])", lowered)
+    multi_rev = re.search(rf"(?<![\w.,$])({_NUMBER})\s*-?\s*({unit_re})\s*x\s*(\d+)(?![\d.])", lowered)
     if multi_rev:
         amount, unit, count = _to_float(multi_rev.group(1)), unit_of(multi_rev.group(2)), int(multi_rev.group(3))
         if unit and count > 0:
@@ -85,7 +85,7 @@ def parse_quantity(text: str, catalog: UnitCatalog | None = None) -> ParsedQuant
 
     # 2) Every "number + unit" in the text
     measures = []
-    for m in re.finditer(rf"(?<![\d.,$])({_NUMBER})\s*-?\s*({unit_re})", lowered):
+    for m in re.finditer(rf"(?<![\w.,$])({_NUMBER})\s*-?\s*({unit_re})", lowered):
         unit = unit_of(m.group(2))
         if unit:
             measures.append((_to_float(m.group(1)), unit, m.group(0).strip()))

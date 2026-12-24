@@ -105,3 +105,10 @@ unsigned, so Windows SmartScreen shows "Windows protected your PC" (More info â†
 - Known limits: Slickdeals gives no "was" prices, so discounts show "Unknown" until history builds up;
   "similar products" comparisons are by unit kind, not product type.
 - Outstanding: eBay and Best Buy official APIs (need free keys); automatic searches on a schedule (Phase 3).
+
+## Version 0.3.1 (2026-12-24)
+- Slickdeals deal pages (allowed by its robots.txt) give `expired`, `finalPrice`, `listPrice`, votes, brand,
+  category and publish date. The searcher opens them only for offers a profile wants (up to 150 per search,
+  1 per second), drops ended/60-day-old deals and deletes saved ones that ended. Live test: 217 offers,
+  11 ended dropped, 17 deals with list prices, about 3 minutes.
+- Size reader: a size must start a word and the unit must end it ("G8", "27G41WB" are not sizes).

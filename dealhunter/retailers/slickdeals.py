@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import html
 import re
+import time
+from datetime import datetime
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -112,6 +114,35 @@ def parse_feed(xml_bytes: bytes, max_results: int = 25) -> list[RetailerOffer]:
     return offers
 
 
+_META = re.compile(r'<meta class="swiftype" name="([A-Za-z_]+)" data-type="[a-z]+" content="([^"]*)"')
+_QUOTED = {k: re.compile(r'"%s":"(\d+(?:\.\d{1,2})?)"' % k) for k in ("finalPrice", "listPrice")}
+
+
+def apply_deal_page(offer: RetailerOffer, page: str) -> RetailerOffer:
+    """
+    Fill in what only the deal's own page says: whether it has ended, the list price,
+    the exact deal price, votes, brand, category and when it was posted.
+    """
+    meta = {k: html.unescape(v).strip() for k, v in _META.findall(page)}
+    offer.expired = meta.get("expired", "").lower() == "yes"
+    final = _QUOTED["finalPrice"].search(page)
+    listed = _QUOTED["listPrice"].search(page)
+    if final:
+        offer.price = float(final.group(1))
+    if listed and float(listed.group(1)) > offer.price:
+        offer.reference_price = float(listed.group(1))
+    if meta.get("dealScore", "").lstrip("-").isdigit():
+        offer.votes = int(meta["dealScore"])
+    offer.brand = offer.brand or meta.get("brand", "")
+    offer.category = offer.category or meta.get("primaryCategory", "")
+    if meta.get("published_at"):
+        try:
+            offer.posted_at = datetime.fromisoformat(meta["published_at"])
+        except ValueError:
+            pass
+    return offer
+
+
 class SlickdealsConnector(RetailerConnector):
     id = "slickdeals"
     name = "Slickdeals"
@@ -120,11 +151,22 @@ class SlickdealsConnector(RetailerConnector):
     access_method = "Public deal search feed (RSS). Prices as posted by shoppers."
     source_label = "Posted on Slickdeals"
     min_seconds_between_requests = 3.0
+    has_details = True
+    seconds_between_detail_pages = 1.0      # deal pages are allowed by Slickdeals' robots.txt
 
     def search(self, query: str, max_results: int = 25) -> list[RetailerOffer]:
         self.wait_for_rate_limit()
         url = FEED.format(q=urllib.parse.quote_plus(query))
         return parse_feed(http.get(url, check_robots=False), max_results)
+
+
+    def details(self, offer: RetailerOffer) -> RetailerOffer:
+        wait = self.seconds_between_detail_pages - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.monotonic()
+        page = http.get(offer.url).decode("utf-8", "replace")
+        return apply_deal_page(offer, page)
 
 
 CONNECTOR = SlickdealsConnector

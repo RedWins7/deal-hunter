@@ -33,17 +33,19 @@ from .widgets import (replace_scroll_widget, shortcut, FlowLayout, Banner, Card,
 
 # ------------------------------------------------------------------ columns
 # (key, title, shown by default, tooltip)
+COLUMNS_VERSION = 2      # raise when a column becomes visible by default, so saved layouts show it
 COLUMNS = [
     ("product", "Product", True, "Product name, brand and category"),
     ("score", "Deal score", True, "0–100, higher is better. Click a deal to see why."),
     ("price", "You pay", True, "Total: price + shipping − coupons"),
-    ("real", "Real discount", True, "Compared with the usual price Deal Hunter has seen.\n"
-                                     "Ignores “was” prices that look inflated."),
+    ("was", "Was", True, "The regular or list price, as the store or deal post gives it"),
+    ("real", "Discount", True, "Bold: confirmed against the usual price Deal Hunter has seen.\n"
+                                "Grey: as listed by the store or deal post, not confirmed yet.\n"
+                                "Ignores “was” prices that look inflated."),
     ("unit", "Unit price", True, "Total cost per unit of size, so different sizes compare fairly"),
     ("store", "Store", True, ""),
     ("checked", "Checked", False, "When the price was last recorded"),
     ("claimed", "Store's discount", False, "The discount the store advertises"),
-    ("was", "“Was” price", False, "The store's original price claim"),
     ("low", "Lowest seen", False, "The lowest price Deal Hunter has recorded"),
     ("category", "Category", False, ""),
     ("source", "Source", False, "Where the price came from"),
@@ -55,7 +57,7 @@ DEAL_ROLE = Qt.ItemDataRole.UserRole + 2
 NUMERIC = {"price", "real", "unit", "claimed", "was", "low"}
 
 DISCOUNT_CHIPS = [("Any", 0), ("25%+", 25), ("50%+", 50), ("70%+", 70), ("90%+", 90)]
-PRODUCT_MIN_WIDTH = 220
+PRODUCT_MIN_WIDTH = 190
 
 
 class DealTableModel(QAbstractTableModel):
@@ -128,12 +130,15 @@ class DealTableModel(QAbstractTableModel):
             return {
                 "price": money(d.total_price, cur),
                 "real": (pct(d.verified_discount) if d.verified_discount is not None
-                         else "Unknown" if d.claimed_discount is None else "New"),
+                         else "Unknown" if d.claimed_discount is None
+                         else "Check ⚠" if d.reference_check.inflated
+                         else pct(d.claimed_discount)),
                 "unit": format_unit_price(unit_value, unit, cur) if unit_value is not None else "—",
                 "store": p.retailer,
                 "checked": friendly_time(d.stats.last_checked),
                 "claimed": pct(d.claimed_discount),
-                "was": money(d.latest.reference_price, cur) + ("  ⚠" if d.reference_check.inflated else ""),
+                "was": (money(d.latest.reference_price, cur) + ("  ⚠" if d.reference_check.inflated else "")
+                        if d.latest.reference_price else "—"),
                 "low": money(d.stats.lowest, cur) + ("  ★" if d.at_historical_low and d.stats.count > 1 else ""),
                 "category": p.category,
                 "source": "SAMPLE" if d.is_sample else source_label(p.source),
@@ -183,6 +188,10 @@ class DealTableModel(QAbstractTableModel):
                     if d.claimed_discount is None:
                         return ("Discount unknown: only the sale price is listed. Each search adds a "
                                 "price check, so Deal Hunter learns the usual price over time.")
+                    if not d.reference_check.inflated:
+                        return (f"{pct(d.claimed_discount)} off the listed price of "
+                                f"{money(d.latest.reference_price, cur)}, as the store or deal post gives it.\n"
+                                "Not confirmed yet: Deal Hunter learns the usual price as it keeps checking.")
                     claim = f"\nThe store claims {pct(d.claimed_discount)} off."
                     return ("New: not enough price history yet. Each search adds a check, so Deal Hunter "
                             "learns the usual price over time." + claim)
@@ -522,8 +531,8 @@ class Dashboard(QWidget):
         header.customContextMenuRequested.connect(self._column_menu)
         header.setToolTip("Right-click to choose columns")
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        widths = {"score": 128, "price": 86, "real": 104, "unit": 104, "store": 120, "checked": 104,
-                  "claimed": 120, "was": 110, "low": 110, "category": 130, "source": 110, "found": 110}
+        widths = {"score": 112, "price": 96, "real": 84, "unit": 96, "store": 100, "checked": 104,
+                  "claimed": 120, "was": 90, "low": 110, "category": 130, "source": 110, "found": 110}
         bold = QFont(self.table.font())
         bold.setWeight(QFont.Weight.DemiBold)
         fm = QFontMetrics(bold)
@@ -773,8 +782,9 @@ class Dashboard(QWidget):
             self.window.notify("Nothing new found. Try other keywords, or open stores in your browser.",
                                "Open in browser", self.open_browser)
         else:
+            ended = f" Removed {report.removed_ended} that ended." if report.removed_ended else ""
             self.window.notify(f"Found {report.offers} offers ({report.new_products} new). "
-                               f"{deals} deal{'s' if deals != 1 else ''} match your profiles.")
+                               f"{deals} deal{'s' if deals != 1 else ''} match your profiles.{ended}")
 
     def open_browser(self):
         from .search_ui import BrowserDialog
@@ -952,6 +962,7 @@ class Dashboard(QWidget):
             "deals_header": bytes(header.saveState().toHex()).decode(),
             "deals_splitter": bytes(self.splitter.saveState().toHex()).decode(),
             "deals_hidden_cols": [KEYS[i] for i in range(len(KEYS)) if self.table.isColumnHidden(i)],
+            "deals_cols_version": COLUMNS_VERSION,
             "deals_filters": {
                 "view": self.view.currentData() if self.view.currentData() in (VIEW_ACTIVE, VIEW_ALL) else VIEW_ACTIVE,
                 "chip": self.chips.value(), "more_open": self.more_btn.isChecked(),
@@ -963,13 +974,15 @@ class Dashboard(QWidget):
         from PySide6.QtCore import QByteArray
         self._restoring = True
         try:
-            if state.get("deals_header"):
+            if state.get("deals_header") and state.get("deals_cols_version", 1) == COLUMNS_VERSION:
                 self.table.horizontalHeader().restoreState(QByteArray.fromHex(state["deals_header"].encode()))
                 self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
             if state.get("deals_splitter"):
                 self.splitter.restoreState(QByteArray.fromHex(state["deals_splitter"].encode()))
             if "deals_hidden_cols" in state:
                 hidden = set(state["deals_hidden_cols"])
+                if state.get("deals_cols_version", 1) < COLUMNS_VERSION:
+                    hidden -= {c[0] for c in COLUMNS if c[2]}      # newly default columns: show them
                 for i, k in enumerate(KEYS):
                     self.table.setColumnHidden(i, k in hidden and k != "product")
             f = state.get("deals_filters") or {}

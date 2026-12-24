@@ -124,3 +124,49 @@ def test_loads_do_not_multiply_the_size():
     assert (q.amount, q.unit) == (118, "oz")
     q = parse_quantity("5.5 oz cans, 24 count")
     assert (q.amount, q.unit) == (132, "oz")
+
+
+def test_deal_page_fills_in_expiry_and_list_price():
+    from dealhunter.retailers.slickdeals import apply_deal_page
+    page = ('<meta class="swiftype" name="dealScore" data-type="integer" content="21">'
+            '<meta class="swiftype" name="expired" data-type="enum" content="yes">'
+            '<meta class="swiftype" name="brand" data-type="string" content="Purina">'
+            '<meta class="swiftype" name="published_at" data-type="date" content="2026-10-30T03:56:05-07:00">'
+            '{"finalPrice":"7.99","listPrice":"15.99"} {"finalPrice":919,"listPrice":920}')
+    o = apply_deal_page(RetailerOffer("Friskies 16 lb", 7.99, "https://slickdeals.net/f/1", "Woot"), page)
+    assert o.expired and o.reference_price == 15.99 and o.price == 7.99
+    assert o.votes == 21 and o.brand == "Purina" and o.posted_at.month == 10
+
+
+class DetailShop(FakeShop):
+    has_details = True
+
+    def search(self, query, max_results=25):
+        return [RetailerOffer("cat food A", 5.0, "https://x.test/a", "S", retailer_product_id="a"),
+                RetailerOffer("cat food B", 6.0, "https://x.test/b", "S", retailer_product_id="b")]
+
+    def details(self, offer):
+        offer.expired = offer.retailer_product_id == "b"
+        offer.reference_price = 10.0
+        return offer
+
+
+def test_ended_deals_are_dropped_and_removed(ctx):
+    shop = DetailShop()
+    ctx.connectors = [shop]
+    prof = [SearchProfile("Cat", keywords=["cat food"])]
+    first = searcher.save_results(ctx, searcher.run_searches([shop], ["cat food"], profiles=prof))
+    assert first.new_products == 1                                       # B had ended: not added
+    assert ctx.products.list()[0].name == "cat food A"
+    assert ctx.products.observations(ctx.products.list()[0].id)[-1].reference_price == 10.0
+    shop.details = lambda o: (setattr(o, "expired", True), o)[1]          # now A has ended too
+    second = searcher.save_results(ctx, searcher.run_searches([shop], ["cat food"], profiles=prof))
+    assert second.removed_ended == 1 and ctx.products.list() == []
+
+
+def test_model_numbers_are_not_sizes():
+    from dealhunter.core.quantity_parser import parse_quantity
+    assert parse_quantity('27" Samsung Odyssey G8 G80HF 5K Monitor') is None
+    assert str(parse_quantity("Friskies 24x5.5oz")) == "132 oz"
+    assert parse_quantity("LG 27 inch Gaming Monitor, 27G41WB") is None
+    assert str(parse_quantity("Cat Food 3.15lb bag")) == "3.15 lb"

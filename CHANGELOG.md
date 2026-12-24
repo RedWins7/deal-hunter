@@ -1,5 +1,13 @@
 # What's new in Deal Hunter
 
+## 0.3.1
+- **Ended deals are gone:** each matching deal is checked on Slickdeals; ended and very old
+  deals are dropped, and ones you already had are removed once they end.
+- **"Was" prices:** deals now show the list price and the discount from the deal's own page.
+  Grey discount = as listed; bold = confirmed by the app's own price history.
+- **Fixed:** model numbers like "G8" or "27G41WB" are no longer read as sizes (8 g, 27 g).
+- Searching takes a few minutes now, because each deal is checked one by one.
+
 ## 0.3.0
 - **New: Search for deals.** One click searches Slickdeals for every active profile's keywords
   and lists the deals it finds, with the store, the price and a link. No typing prices.

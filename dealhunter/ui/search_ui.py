@@ -22,15 +22,15 @@ class _Worker(QObject):
     progress = Signal(int, int, str)
     finished = Signal(list)
 
-    def __init__(self, connectors, queries):
+    def __init__(self, connectors, queries, profiles):
         super().__init__()
-        self.connectors, self.queries = connectors, queries
+        self.connectors, self.queries, self.profiles = connectors, queries, profiles
         self.cancel = False
 
     def run(self):
         results = searcher.run_searches(self.connectors, self.queries,
                                         progress=lambda d, t, s: self.progress.emit(d, t, s),
-                                        cancelled=lambda: self.cancel)
+                                        cancelled=lambda: self.cancel, profiles=self.profiles)
         self.finished.emit(results)
 
 
@@ -65,7 +65,7 @@ class SearchRunner(QObject):
         if not sources:
             return "no_sources"
         self._thread = QThread(self)
-        self._worker = _Worker(sources, queries)
+        self._worker = _Worker(sources, queries, self.ctx.profiles.list())
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self.progress)
@@ -122,7 +122,12 @@ class SearchProgress(Card):
     def set_progress(self, done: int, total: int, what: str):
         self.bar.setRange(0, max(1, total))
         self.bar.setValue(done)
-        self.detail.setText(f"Checking {what}" if what else "Saving what was found…")
+        if not what:
+            self.detail.setText("Saving what was found…")
+        elif "checking deal" in what:
+            self.detail.setText(what.replace(": checking", ": making sure each deal is still on. Checking"))
+        else:
+            self.detail.setText(f"Searching {what}")
 
 
 class BrowserDialog(QDialog):
