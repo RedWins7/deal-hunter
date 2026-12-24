@@ -2,7 +2,8 @@
 One polite way for every store connection to fetch data from the internet.
 
 - Identifies itself honestly as Deal Hunter (no pretending to be a browser).
-- Reads the site's robots.txt first and refuses pages the site doesn't allow.
+- Reads the site's robots.txt first and refuses pages the site doesn't allow
+  (unless a connector notes that the owner decided otherwise for that site).
 - Never retries around a block: a 403/429 answer is reported, not worked around.
 """
 
@@ -39,9 +40,12 @@ def allowed_by_robots(url: str, timeout: float = 15.0) -> bool:
     return parser.can_fetch(USER_AGENT, url)
 
 
-def get(url: str, timeout: float = 20.0) -> bytes:
-    """Fetch a URL if the site's rules allow it."""
-    if not allowed_by_robots(url, timeout):
+def get(url: str, timeout: float = 20.0, check_robots: bool = True) -> bytes:
+    """
+    Fetch a URL if the site's rules allow it. check_robots=False only where the
+    app's owner decided otherwise for that site (see the connector's notes).
+    """
+    if check_robots and not allowed_by_robots(url, timeout):
         raise RetailerError("this site doesn't allow automatic searches")
     return _fetch(url, timeout)
 

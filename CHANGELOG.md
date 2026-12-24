@@ -1,5 +1,16 @@
 # What's new in Deal Hunter
 
+## 0.3.0
+- **New: Search for deals.** One click searches Slickdeals for every active profile's keywords
+  and lists the deals it finds, with the store, the price and a link. No typing prices.
+- **New: Open in browser.** Opens Google Shopping, Amazon, Walmart, Target and more with your
+  keywords already searched. Choose the stores in Settings.
+- **New:** profiles can show deals whose discount isn't known (on by default). They show as "Unknown".
+- **Fairer scores:** when only the price is known, a deal scores 50 at most, instead of looking "Great".
+- **Simpler menu:** My products is gone; the app keeps price history by itself.
+- **Faster updates:** the app checks when it opens and every hour.
+- **Fixed:** sizes like "118 oz (94 loads)" are no longer multiplied by the loads.
+
 ## 0.2.1
 - **Fixed:** saving a search profile no longer shows an "unexpected error".
 - **Fixed:** the Edit profile window fits on screen, with nothing cut off.

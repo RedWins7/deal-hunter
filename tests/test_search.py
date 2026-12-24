@@ -1,12 +1,17 @@
+from pathlib import Path
+
 import pytest
 
 from dealhunter.core.models import SearchProfile
 from dealhunter.retailers import http
 from dealhunter.retailers.base import RetailerConnector, RetailerError, RetailerOffer
+from dealhunter.retailers.slickdeals import parse_feed
 from dealhunter.services import searcher, store_links
 from dealhunter.services.app_context import AppContext
 from dealhunter.data.database import connect
 
+
+FIXTURE = Path(__file__).parent / "fixtures" / "slickdeals_sample.xml"
 
 
 @pytest.fixture
@@ -74,3 +79,48 @@ def test_browser_links(ctx):
         s.id for s in store_links.STORES if s.id in store_links.DEFAULT_ON]
     ctx.settings.set("browser_stores", ["chewy"])
     assert [s.id for s in store_links.chosen(ctx.settings)] == ["chewy"]
+
+
+def test_slickdeals_feed_parsing():
+    offers = parse_feed(FIXTURE.read_bytes())
+    assert len(offers) == 3                       # the item with no price is skipped, not guessed
+    a, b, c = offers
+    assert (a.price, a.reference_price, a.retailer) == (21.0, None, "Sam's Club")
+    assert a.url == "https://slickdeals.net/f/1000001-example"          # tracking tags removed
+    assert a.retailer_product_id == "thread-1000001" and a.image_url.startswith("https://")
+    assert (b.price, b.reference_price, b.retailer, b.shipping) == (14.49, 21.99, "Amazon", 0.0)
+    assert (c.price, c.retailer) == (15.0, "Target")
+
+
+def test_bad_feed_is_an_error_not_a_crash():
+    with pytest.raises(RetailerError):
+        parse_feed(b"<html>blocked</html")
+
+
+def test_unknown_discount_is_a_profile_choice(ctx):
+    from dealhunter.core.models import PriceObservation, Product
+    from dealhunter.services.deal_engine import why_not_a_deal
+    p = ctx.products.save(Product("Example cat food 32 lb", retailer="Amazon", source="feed:slickdeals"))
+    ctx.products.add_observation(PriceObservation(p.id, 21.0, source="feed:slickdeals"))
+    deal = next(d for d in ctx.evaluate_deals() if d.product.id == p.id)
+    prof = SearchProfile("Cat", keywords=["cat food"], min_discount_pct=50)
+    assert why_not_a_deal(prof, deal, ctx.catalog) is None              # shown by default, as "unknown"
+    prof.include_unknown_discount = False
+    assert why_not_a_deal(prof, deal, ctx.catalog) == "not 50%+ off"
+
+
+def test_slickdeals_titles_are_cleaned():
+    from dealhunter.retailers.slickdeals import clean_title
+    assert clean_title("$12.88 SAMS CLUB ZEISS Lens Wipes, 250 ct", "Sam's Club", "sams-club") == "ZEISS Lens Wipes, 250 ct"
+    assert clean_title("$139.99* | 27\" Samsung Odyssey G5", "Amazon") == "27\" Samsung Odyssey G5"
+    assert clean_title("$7.19 S&S CLIP Q Purina Friskies Lil Lickables", "Amazon") == "Purina Friskies Lil Lickables"
+    assert clean_title("$94.99: Samsung 27\" Monitor", "Amazon") == "Samsung 27\" Monitor"
+    assert clean_title("3-Lb Nutrish Dry Cat Food $2.55 w/ Clip Coupons", "Amazon") == "3-Lb Nutrish Dry Cat Food $2.55 w/ Clip Coupons"
+
+
+def test_loads_do_not_multiply_the_size():
+    from dealhunter.core.quantity_parser import parse_quantity
+    q = parse_quantity("118-Oz Liquid Laundry Detergent (94 Loads)")
+    assert (q.amount, q.unit) == (118, "oz")
+    q = parse_quantity("5.5 oz cans, 24 count")
+    assert (q.amount, q.unit) == (132, "oz")

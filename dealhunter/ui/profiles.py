@@ -128,6 +128,14 @@ class ProfileDialog(QDialog):
         self.min_score.setValue(p.min_deal_score)
         self.min_score.setToolTip("Only deals with at least this Deal Score (0–100)")
         form.addRow("Minimum discount", disc_row)
+        self.unknown_discount = QCheckBox("Also show deals whose discount isn't known")
+        self.unknown_discount.setToolTip("Deal sites like Slickdeals often list only the sale price. "
+                                         "These deals show as “Discount unknown”.")
+        self.unknown_discount.setChecked(p.include_unknown_discount)
+        self.unknown_discount.setVisible(self.discount.currentData() != 0)
+        self.discount.currentIndexChanged.connect(
+            lambda: self.unknown_discount.setVisible(self.discount.currentData() != 0))
+        form.addRow("", self.unknown_discount)
         form.addRow("Max price", self.max_price)
         form.addRow("Max unit price", unit_host)
         form.addRow("Min deal score", self.min_score)
@@ -286,6 +294,7 @@ class ProfileDialog(QDialog):
         p.max_price = spin_value_or_none(self.max_price)
         p.max_unit_price, p.unit_price_unit = max_unit, unit
         p.include_unknown_unit_price = self.include_unknown.isChecked()
+        p.include_unknown_discount = self.unknown_discount.isChecked()
         p.max_shipping, p.free_shipping_only = spin_value_or_none(self.max_ship), self.free_ship.isChecked()
         p.min_deal_score, p.only_at_historical_low = self.min_score.value(), self.at_low.isChecked()
         p.notify_enabled, p.notify_min_score = self.notify.isChecked(), self.notify_score.value()

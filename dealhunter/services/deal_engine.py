@@ -99,7 +99,10 @@ def why_not_a_deal(profile: SearchProfile, deal: Deal, catalog: UnitCatalog, cur
     """
     if profile.min_discount_pct:
         discount = deal.discount_for(profile.discount_basis)
-        if discount is None or discount < profile.min_discount_pct:
+        if discount is None:
+            if not profile.include_unknown_discount:
+                return f"not {profile.min_discount_pct:g}%+ off"
+        elif discount < profile.min_discount_pct:
             return f"not {profile.min_discount_pct:g}%+ off"
     if profile.max_price is not None and deal.total_price > profile.max_price:
         return f"not under {currency}{profile.max_price:,.2f}"

@@ -22,7 +22,12 @@ MAX_RESULTS_PER_QUERY = 25
 
 def queries_for(profiles: list[SearchProfile]) -> list[str]:
     """The searches to run: each active profile's keywords (or its name), without repeats."""
-    seen, result = set(), []
+    return list(query_groups(profiles))
+
+
+def query_groups(profiles: list[SearchProfile]) -> dict[str, str]:
+    """Each search -> the profile it's for."""
+    seen, result = set(), {}
     for p in profiles:
         if not p.active:
             continue
@@ -30,7 +35,7 @@ def queries_for(profiles: list[SearchProfile]) -> list[str]:
         for w in words[:MAX_QUERIES_PER_PROFILE]:
             if w and w.lower() not in seen:
                 seen.add(w.lower())
-                result.append(w)
+                result[w] = p.name
     return result
 
 
@@ -64,7 +69,7 @@ class SearchReport:
         return [r for r in self.results if r.errors and not r.offers]
 
 
-def run_searches(connectors: list[RetailerConnector], queries: list[str],
+def run_searches(connectors: list[RetailerConnector], queries: list[str] | dict[str, str],
                  progress: Callable[[int, int, str], None] | None = None,
                  cancelled: Callable[[], bool] = lambda: False) -> list[SourceResult]:
     """Ask every connector for every query. One failing store never stops the others."""
@@ -107,6 +112,8 @@ def save_results(ctx, results: list[SourceResult]) -> SearchReport:
             product = ctx.products.find_external(source, key)
             if product is None:
                 qty = parse_quantity(o.quantity_text or o.name, ctx.catalog)
+                if qty and qty.confidence == "low":
+                    qty = None              # a guess (e.g. "4GB" RAM in a laptop): no unit price beats a wrong one
                 product = ctx.products.save(Product(
                     name=o.name, brand=o.brand, category=o.category, retailer=o.retailer,
                     url=o.url, image=o.image_url, condition=o.condition or "New",

@@ -42,6 +42,10 @@ LABELS = {
 }
 
 SCORE_CAPS = {"none": 75, "limited": 90, "good": 100}
+# The parts that say something about the PRICE itself. Without any of them (only shipping
+# and stock are known), the app can't tell whether it's a good deal.
+PRICE_EVIDENCE = {"real_discount", "unit_price", "near_low", "claimed_discount"}
+NO_EVIDENCE_CAP = 50
 
 
 def _clamp(x: float) -> float:
@@ -192,8 +196,14 @@ def score_deal(
     cap = SCORE_CAPS[level]
     if in_stock is False:
         cap = min(cap, 40)
+    price_evidence = [c for c in usable if c.key in PRICE_EVIDENCE]
+    if not price_evidence:
+        cap = min(cap, NO_EVIDENCE_CAP)
     score = int(round(min(raw, cap)))
-    if level == "none":
+    if not price_evidence:
+        warnings.append(f"Only the price is known: no discount, history or size to compare yet, so the "
+                        f"score stays at {NO_EVIDENCE_CAP} or less until Deal Hunter learns more.")
+    elif level == "none":
         warnings.append("No price history yet, so the score is capped at 75. It becomes more accurate as prices are recorded.")
     elif level == "limited":
         warnings.append("Limited price history, so the score is capped at 90.")

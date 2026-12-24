@@ -29,6 +29,9 @@ _PACK_PATTERNS = [
     r"set\s+of\s+(\d+)",
     r"(\d+)\s*-?\s*(?:pack|packs|pk|pk\.|ct\s+pack)\b",
 ]
+# Counts that describe what's IN one package ("94 loads", "200 sheets"), not how many packages:
+# they never multiply a weight or volume.
+_CONTENT_COUNTS = {"load", "sheet", "tablet", "capsule", "wipe", "pod", "diaper"}
 
 
 @dataclass
@@ -107,8 +110,9 @@ def parse_quantity(text: str, catalog: UnitCatalog | None = None) -> ParsedQuant
         multiplier = None
         if pack and pack[0] > 1:
             multiplier = pack
-        elif counts and counts[0][0] > 1:
-            multiplier = (int(counts[0][0]), counts[0][2])
+        elif (package_counts := [c for c in counts if c[1].key not in _CONTENT_COUNTS]) \
+                and package_counts[0][0] > 1:
+            multiplier = (int(package_counts[0][0]), package_counts[0][2])
         if multiplier:
             total = amount * multiplier[0]
             return ParsedQuantity(total, unit.key, "medium" if confidence == "high" else "low",

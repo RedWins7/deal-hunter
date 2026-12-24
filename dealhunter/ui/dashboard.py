@@ -127,7 +127,8 @@ class DealTableModel(QAbstractTableModel):
             unit_value, unit = self.unit_price(d)
             return {
                 "price": money(d.total_price, cur),
-                "real": pct(d.verified_discount) if d.verified_discount is not None else "New",
+                "real": (pct(d.verified_discount) if d.verified_discount is not None
+                         else "Unknown" if d.claimed_discount is None else "New"),
                 "unit": format_unit_price(unit_value, unit, cur) if unit_value is not None else "—",
                 "store": p.retailer,
                 "checked": friendly_time(d.stats.last_checked),
@@ -179,8 +180,10 @@ class DealTableModel(QAbstractTableModel):
                 return " ".join(parts) + f" = {money(d.total_price, cur)}"
             if key == "real":
                 if d.verified_discount is None:
-                    claim = (f"\nThe store claims {pct(d.claimed_discount)} off."
-                             if d.claimed_discount is not None else "")
+                    if d.claimed_discount is None:
+                        return ("Discount unknown: only the sale price is listed. Each search adds a "
+                                "price check, so Deal Hunter learns the usual price over time.")
+                    claim = f"\nThe store claims {pct(d.claimed_discount)} off."
                     return ("New: not enough price history yet. Each search adds a check, so Deal Hunter "
                             "learns the usual price over time." + claim)
                 return f"The store claims {pct(d.claimed_discount)} off."

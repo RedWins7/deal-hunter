@@ -94,3 +94,14 @@ unsigned, so Windows SmartScreen shows "Windows protected your PC" (More info â†
 - New `profile_wants` / `why_not_a_deal` / `profile_report` in the deal engine explain near misses on profile cards and in the Deals note.
 - Body text raised to 10.5 pt (14 px, the Windows standard).
 - First release published by pushing to the `release` branch.
+
+## Version 0.3.0 (2026-12-24): Phase 2 begins
+- "Search for deals": `services/searcher.py` (network in a background thread, saving on the main thread),
+  `ui/search_ui.py` (progress, Cancel, Open in browser dialog), `services/store_links.py` (browser links only).
+- First real source: `retailers/slickdeals.py`, tested against the live feed (229 offers for the example
+  profiles in 32 s). Slickdeals' robots.txt asks apps not to use its search feed; the owner decided on
+  2026-12-24 to use it anyway. It identifies itself honestly, waits 3 s between requests, and stops when refused.
+- `retailers/http.py`: honest User-Agent, robots.txt check (on by default), blocks are reported, never bypassed.
+- Known limits: Slickdeals gives no "was" prices, so discounts show "Unknown" until history builds up;
+  "similar products" comparisons are by unit kind, not product type.
+- Outstanding: eBay and Best Buy official APIs (need free keys); automatic searches on a schedule (Phase 3).

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!-- Hand-written test feed in the same structure as Slickdeals' search RSS (checked 2026-12-24).
+     The products and prices are made up. -->
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel><title>Slickdeals - 'cat food' search</title>
+<item><title>$21 Sams Club Example Dry Cat Food, 32 lbs.</title>
+<link>https://slickdeals.net/f/1000001-example?utm_source=rss&amp;utm_content=def&amp;utm_medium=RSS2</link>
+<description>https://www.samsclub.com/ip/Example</description>
+<content:encoded><![CDATA[<div><img src="https://static.slickdealscdn.com/attachment/x.thumb" alt=""></div><div>Thumb Score: +3 </div><a href="https://slickdeals.net/click?x" data-store-slug="sams-club" rel="nofollow">link</a>]]></content:encoded>
+<guid>thread-1000001</guid></item>
+<item><title><![CDATA[Example Wet Cat Food 24 x 5.5 oz $14.49 (Reg. $21.99) + Free S&H]]></title>
+<link>https://slickdeals.net/f/1000002-example</link><description></description>
+<content:encoded><![CDATA[<a data-store-slug="amazon">x</a>]]></content:encoded><guid>thread-1000002</guid></item>
+<item><title>Cat food coupon thread, no price here</title>
+<link>https://slickdeals.net/f/1000003-example</link><description></description><guid>thread-1000003</guid></item>
+<item><title>Example Cat Treats 30-Pack $15 at Target</title>
+<link>https://slickdeals.net/f/1000004-example</link><description></description><guid>thread-1000004</guid></item>
+</channel></rss>

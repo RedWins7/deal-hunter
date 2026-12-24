@@ -55,6 +55,7 @@ class SearchProfile:
 
     # Price rules (None = no limit)
     min_discount_pct: float = 0.0
+    include_unknown_discount: bool = True   # deals whose discount isn't known (e.g. deal-site posts)
     discount_basis: str = "verified"     # "verified" (history-checked) or "claimed"
     max_price: float | None = None
     max_unit_price: float | None = None

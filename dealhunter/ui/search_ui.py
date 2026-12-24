@@ -58,7 +58,7 @@ class SearchRunner(QObject):
         """Start searching. Returns a reason if it can't start."""
         if self.running:
             return None
-        queries = searcher.queries_for(self.ctx.profiles.list())
+        queries = searcher.query_groups(self.ctx.profiles.list())
         if not queries:
             return "no_profiles"
         sources = self.sources()
