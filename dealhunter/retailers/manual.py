@@ -15,6 +15,7 @@ class ManualEntryConnector(RetailerConnector):
     status = STATUS_MANUAL
     access_method = "You type in the product and price yourself"
     min_seconds_between_requests = 0
+    searches = False
 
     def search(self, query: str, max_results: int = 25) -> list[RetailerOffer]:
         return []

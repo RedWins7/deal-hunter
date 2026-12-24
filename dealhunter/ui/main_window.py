@@ -1,6 +1,6 @@
 """
-The main window: a sidebar on the left (Deals, Search profiles, My products,
-Settings) and the selected page on the right.
+The main window: a sidebar on the left (Deals, Search profiles, Settings)
+and the selected page on the right.
 
 Also handles things every page shares: toast messages, keyboard shortcuts,
 remembering window size/layout, the first-run welcome and "What's new".
@@ -22,7 +22,7 @@ from . import icons, theme
 from .common import DataBus, fit_to_screen
 from .widgets import Toast, button, label
 
-PAGES = [("deals", "Deals"), ("profiles", "Search profiles"), ("products", "My products"), ("settings", "Settings")]
+PAGES = [("deals", "Deals"), ("profiles", "Search profiles"), ("settings", "Settings")]
 
 
 class MainWindow(QMainWindow):
@@ -104,9 +104,10 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.dashboard = Dashboard(self)
         self.profiles_page = ProfilesPage(self)
-        self.products_page = ProductsPage(self)
+        self.products_page = ProductsPage(self)     # not in the menu: used for editing and price history
+        self.products_page.hide()
         self.settings_page = SettingsPage(self)
-        for page in (self.dashboard, self.profiles_page, self.products_page, self.settings_page):
+        for page in (self.dashboard, self.profiles_page, self.settings_page):
             self.stack.addWidget(page)
         col.addWidget(self.stack, 1)
         row.addWidget(content, 1)
@@ -151,7 +152,7 @@ class MainWindow(QMainWindow):
         for i in range(len(PAGES)):
             QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, activated=lambda i=i: self.nav.setCurrentRow(i))
         QShortcut(QKeySequence.StandardKey.Find, self, activated=self._focus_search)
-        QShortcut(QKeySequence.StandardKey.New, self, activated=lambda: self.products_page.add())
+        QShortcut(QKeySequence.StandardKey.New, self, activated=lambda: self.dashboard.start_search())
         QShortcut(QKeySequence(Qt.Key.Key_F5), self, activated=self.changed)
 
     def _focus_search(self):
@@ -184,6 +185,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         try:
+            self.dashboard.runner.shutdown()
             self._save_state()
         finally:
             super().closeEvent(event)

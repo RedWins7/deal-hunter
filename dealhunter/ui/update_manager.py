@@ -1,7 +1,7 @@
 """
 Runs automatic updates in the background and shows the "Update ready" bar.
 
-- Checks a few seconds after start-up, then whenever 24 hours have passed.
+- Checks a few seconds after every start-up, then once an hour while the app is open.
 - Downloads and verifies the update in the background (never blocks the app).
 - When ready: shows a bar with "Restart now" / "Later". If the user chooses
   Later (or ignores it), the update installs silently when the app is closed.
@@ -23,7 +23,7 @@ from ..services import updater
 from ..services.app_context import AppContext
 
 log = logging.getLogger(__name__)
-CHECK_EVERY = timedelta(hours=24)
+CHECK_EVERY = timedelta(minutes=55)   # GitHub allows 60 checks an hour; we use about 1
 
 
 class UpdateManager(QObject):
@@ -52,8 +52,8 @@ class UpdateManager(QObject):
         if not updater.is_installed_app():
             self._set_status("Automatic updates work in the installed app (installed with DealHunter-Setup.exe).")
             return
-        QTimer.singleShot(8_000, self._maybe_check)
-        self._timer.start(60 * 60 * 1000)          # look once an hour whether 24 h have passed
+        QTimer.singleShot(8_000, lambda: self.check(manual=False))   # always look at start-up
+        self._timer.start(60 * 60 * 1000)          # then once an hour
 
     def _maybe_check(self):
         if not self.ctx.settings.get("auto_update") or self.pending or self.busy:

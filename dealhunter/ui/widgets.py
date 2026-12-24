@@ -396,9 +396,10 @@ class EmptyState(QWidget):
         self.text.setMinimumHeight(max(0, self.text.heightForWidth(w)))
 
     def add_action(self, widget: QWidget):
-        self.actions.insertWidget(self.actions.count(), widget)
-        if self.actions.count() == 2:
+        # The row is: stretch, buttons…, stretch. New buttons go just before the last stretch.
+        if self.actions.count() < 2:
             self.actions.addStretch(1)
+        self.actions.insertWidget(self.actions.count() - 1, widget)
 
     def clear_actions(self):
         while self.actions.count():

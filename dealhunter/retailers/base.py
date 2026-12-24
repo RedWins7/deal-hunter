@@ -58,6 +58,8 @@ class RetailerConnector(ABC):
     status: str = STATUS_UNTESTED
     requires_api_key: bool = False
     access_method: str = ""         # e.g. "Official Best Buy Products API"
+    source_label: str = ""          # how its prices are labelled, e.g. "Posted on Slickdeals"
+    searches: bool = True           # False for connectors that never search (manual entry)
     min_seconds_between_requests: float = 1.0
 
     def __init__(self):

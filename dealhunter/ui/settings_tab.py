@@ -7,15 +7,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import APP_VERSION, PHASE, paths
 from ..core.units import family_label
-from ..retailers.base import STATUS_MANUAL, STATUS_TESTED
-from ..services import starter_data
-from . import icons, theme
-from .widgets import Card, ChipGroup, PageHeader, ToggleSwitch, button, label
+from ..retailers.base import STATUS_TESTED
+from ..services import starter_data, store_links
+from . import theme
+from .widgets import FlowLayout, Card, ChipGroup, PageHeader, ToggleSwitch, button, label
 
 NEW_FAMILY = "Its own kind"
 
@@ -172,10 +172,28 @@ class SettingsPage(QWidget):
         col.addWidget(card)
 
         # --- Stores ---
-        card = _section("Stores", "Only official, permitted ways to get prices. Nothing is scraped.")
+        card = _section("Stores the app searches", "Searched when you click Search for deals.")
+        card.setToolTip("Only sites that allow apps to search them. Deal Hunter reads each site's rules "
+                        "first and never gets around a block.")
         self.retailer_rows = QVBoxLayout()
         self.retailer_rows.setSpacing(8)
         card.body.addLayout(self.retailer_rows)
+        col.addWidget(card)
+
+        card = _section("Stores to open in your browser", "For stores that don't allow apps to search them.")
+        card.setToolTip("Open in browser opens these stores' own search pages. "
+                        "The app doesn't read anything from them.")
+        host = QWidget()
+        flow = FlowLayout(host, 14)
+        chosen = {st.id for st in store_links.chosen(self.ctx.settings)}
+        self._store_boxes = {}
+        for st in store_links.STORES:
+            cb = QCheckBox(st.name)
+            cb.setChecked(st.id in chosen)
+            cb.toggled.connect(self._save_browser_stores)
+            self._store_boxes[st.id] = cb
+            flow.addWidget(cb)
+        card.body.addWidget(host)
         col.addWidget(card)
 
         # --- Your data ---
@@ -188,8 +206,8 @@ class SettingsPage(QWidget):
         row.addWidget(button("Open folder", slot=lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(paths.DATA_DIR)))))
         card.body.addLayout(row)
-        card.body.addWidget(label(f"Deal Hunter {APP_VERSION} · {PHASE} · Keyboard: Ctrl+1–4 switch pages, "
-                                  "Ctrl+F search, Ctrl+N add product, Ctrl+R new price", "caption", wrap=True))
+        card.body.addWidget(label(f"Deal Hunter {APP_VERSION} · {PHASE} · Keyboard: Ctrl+1–3 switch pages, "
+                                  "Ctrl+F filter deals, Ctrl+N search for deals", "caption", wrap=True))
         col.addWidget(card)
         col.addStretch(1)
 
@@ -247,22 +265,31 @@ class SettingsPage(QWidget):
                     if w:
                         w.deleteLater()
         t = theme.current()
-        rows = [(c.name, c.status, c.access_method) for c in self.ctx.connectors]
-        rows += [(err.split(":")[0], "failed", err) for err in self.ctx.connector_errors]
-        for name, status, how in rows:
+        off = set(self.ctx.settings.get("disabled_sources") or [])
+        rows = [(c.id, c.name, c.status, c.access_method) for c in self.ctx.connectors if c.searches]
+        rows += [("", err.split(":")[0], "failed", err) for err in self.ctx.connector_errors]
+        for cid, name, status, how in rows:
             row = QHBoxLayout()
-            ok = status in (STATUS_MANUAL, STATUS_TESTED)
-            ic = label("")
-            ic.setPixmap(icons.pixmap("check" if ok else "warning", t.primary_text if ok else t.warning, 16))
-            row.addWidget(ic)
+            ok = status == STATUS_TESTED
             name_lab = label(name, None)
             name_lab.setToolTip(how)
             row.addWidget(name_lab, 1)
-            text = {STATUS_MANUAL: "Working", STATUS_TESTED: "Working (tested)"}.get(status, status.capitalize())
-            row.addWidget(label(text, "pillAccent" if ok else "pillWarning"))
+            text = {STATUS_TESTED: "Working", "untested": "Not tested yet", "failed": "Couldn't load"}.get(
+                status, status.capitalize())
+            pill = label(text, "pillAccent" if ok else "pillWarning")
+            pill.setToolTip({"untested": "Built, but not yet checked against the real site. "
+                                         "Results may be missing or wrong until it is."}.get(status, how))
+            row.addWidget(pill)
+            if cid:
+                sw = ToggleSwitch(cid not in off, f"Search {name}")
+                sw.toggled.connect(lambda on, cid=cid: self._set_source(cid, on))
+                row.addWidget(sw)
             self.retailer_rows.addLayout(row)
-        self.retailer_rows.addWidget(label("Real store connections arrive in the next phase.", "caption"))
+        if not rows:
+            self.retailer_rows.addWidget(label("None yet. eBay and Best Buy come next (each needs a free key).",
+                                               "caption"))
 
+        _ = t
         n = self.ctx.products.count_by_source("sample")
         self.sample_status.setText(f"{n} SAMPLE products loaded" if n else "None loaded")
         self.drop_btn.setVisible(bool(n))
@@ -340,6 +367,15 @@ class SettingsPage(QWidget):
         added = starter_data.add_example_profiles(self.ctx)
         self.window.changed()
         self.window.notify(f"Added {added} example profiles." if added else "The example profiles already exist.")
+
+
+    def _set_source(self, cid: str, on: bool):
+        off = set(self.ctx.settings.get("disabled_sources") or [])
+        off.discard(cid) if on else off.add(cid)
+        self.ctx.settings.set("disabled_sources", sorted(off))
+
+    def _save_browser_stores(self):
+        self.ctx.settings.set("browser_stores", [k for k, cb in self._store_boxes.items() if cb.isChecked()])
 
 
 _unused = (QSpinBox,)

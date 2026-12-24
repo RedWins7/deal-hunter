@@ -124,6 +124,13 @@ class ProductRepository:
         self.on_change()
         return product
 
+    def find_external(self, source: str, retailer_product_id: str) -> Product | None:
+        """The product a store connection saved before, if any (so a search updates it, not duplicates it)."""
+        row = self.conn.execute(
+            "SELECT * FROM products WHERE source = ? AND retailer_product_id = ? LIMIT 1",
+            (source, retailer_product_id)).fetchone()
+        return self._product(row) if row else None
+
     def delete(self, product_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
@@ -205,6 +212,9 @@ class SettingsRepository:
         "theme": "system",           # "system", "light" or "dark"
         "ui_state": {},              # window size, column choices, filters
         "last_seen_version": "",
+        "browser_stores": None,      # None = the default list in store_links
+        "disabled_sources": [],
+        "last_search": "",
     }
 
     def __init__(self, conn: sqlite3.Connection):

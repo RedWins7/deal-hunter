@@ -8,7 +8,8 @@ The main "things" Deal Hunter works with.
 The "source" fields record where every price came from:
     "manual"        typed in by you
     "sample"        demonstration data (always shown with a SAMPLE label)
-    "api:<name>"    retrieved from a retailer (starting in Phase 2)
+    "api:<name>"    retrieved from a retailer's official API
+    "feed:<name>"   posted by shoppers on a deal site (e.g. feed:slickdeals)
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ def source_label(source: str) -> str:
         return "SAMPLE"
     if source == SOURCE_MANUAL:
         return "Manual entry"
+    if source.startswith("feed:"):
+        return f"Posted on {source[5:].capitalize()}"
     if source.startswith("api:"):
         return f"Retrieved from {source[4:]}"
     return source

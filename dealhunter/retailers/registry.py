@@ -15,7 +15,7 @@ from . import __path__ as _package_path
 from .base import RetailerConnector
 
 log = logging.getLogger(__name__)
-_SKIP = {"base", "registry"}
+_SKIP = {"base", "registry", "http"}
 
 
 def discover() -> tuple[list[RetailerConnector], list[str]]:

@@ -27,6 +27,7 @@ from ..services.deal_engine import VIEW_ACTIVE, VIEW_ALL, Deal, QuickFilters, ap
 from . import icons, theme
 from .common import friendly_time, local_time, money, money_spin, pct, spin_value_or_none
 from .product_dialogs import HistoryDialog, PriceDialog, ProductDialog
+from .search_ui import SearchProgress, SearchRunner
 from .widgets import (replace_scroll_widget, shortcut, FlowLayout, Banner, Card, ChipGroup, EmptyState, PageHeader, ProductCellDelegate, ScorePillDelegate,
                       StatCard, button, divider, icon_button, label, meter, repolish, score_badge)
 
@@ -54,7 +55,7 @@ DEAL_ROLE = Qt.ItemDataRole.UserRole + 2
 NUMERIC = {"price", "real", "unit", "claimed", "was", "low"}
 
 DISCOUNT_CHIPS = [("Any", 0), ("25%+", 25), ("50%+", 50), ("70%+", 70), ("90%+", 90)]
-PRODUCT_MIN_WIDTH = 240
+PRODUCT_MIN_WIDTH = 220
 
 
 class DealTableModel(QAbstractTableModel):
@@ -126,7 +127,7 @@ class DealTableModel(QAbstractTableModel):
             unit_value, unit = self.unit_price(d)
             return {
                 "price": money(d.total_price, cur),
-                "real": pct(d.verified_discount) if d.verified_discount is not None else "Not enough history",
+                "real": pct(d.verified_discount) if d.verified_discount is not None else "New",
                 "unit": format_unit_price(unit_value, unit, cur) if unit_value is not None else "—",
                 "store": p.retailer,
                 "checked": friendly_time(d.stats.last_checked),
@@ -178,8 +179,10 @@ class DealTableModel(QAbstractTableModel):
                 return " ".join(parts) + f" = {money(d.total_price, cur)}"
             if key == "real":
                 if d.verified_discount is None:
-                    return ("Record a few more price checks so Deal Hunter can learn the usual price.\n"
-                            f"The store claims {pct(d.claimed_discount)} off.")
+                    claim = (f"\nThe store claims {pct(d.claimed_discount)} off."
+                             if d.claimed_discount is not None else "")
+                    return ("New: not enough price history yet. Each search adds a check, so Deal Hunter "
+                            "learns the usual price over time." + claim)
                 return f"The store claims {pct(d.claimed_discount)} off."
             if key == "was" and d.reference_check.inflated:
                 return "\n".join(d.reference_check.warnings)
@@ -366,9 +369,16 @@ class Dashboard(QWidget):
         col.setSpacing(14)
 
         self.header = PageHeader("Deals", "")
-        self.header.add_action(button("Add product", "primary", "plus", "Add a product you found (Ctrl+N)",
-                                      lambda: self.window.products_page.add()))
+        self.browser_btn = self.header.add_action(button(
+            "Open in browser", None, "external", "Search stores that the app can't search, in your web browser",
+            self.open_browser))
+        self.search_btn = self.header.add_action(button(
+            "Search for deals", "primary", "search", "Find deals for your active profiles (Ctrl+N)",
+            self.start_search))
         col.addWidget(self.header)
+        self.runner = SearchRunner(self.ctx, self)
+        self.runner.progress.connect(lambda d, t, w: self.search_progress.set_progress(d, t, w))
+        self.runner.done.connect(self._search_done)
 
         # Summary cards
         cards = QHBoxLayout()
@@ -466,6 +476,13 @@ class Dashboard(QWidget):
         self.more_btn.toggled.connect(self.more.setVisible)
         col.addWidget(self.more)
 
+        self.search_progress = SearchProgress(self.runner.cancel)
+        self.search_progress.hide()
+        col.addWidget(self.search_progress)
+        self.search_error = Banner("warning")
+        self.search_error.action_clicked.connect(self.open_browser)
+        self.search_error.hide()
+        col.addWidget(self.search_error)
         self.banner = Banner("info")
         self.banner.action_clicked.connect(self._banner_action)
         col.addWidget(self.banner)
@@ -509,7 +526,7 @@ class Dashboard(QWidget):
         fm = QFontMetrics(bold)
         for k, w in widths.items():
             title = COLUMNS[KEYS.index(k)][1]
-            header.resizeSection(KEYS.index(k), max(w, fm.horizontalAdvance(title) + 34))
+            header.resizeSection(KEYS.index(k), max(w, fm.horizontalAdvance(title) + 24))
         for i, c in enumerate(COLUMNS):
             self.table.setColumnHidden(i, not c[2])
         self.table.sortByColumn(KEYS.index("score"), Qt.SortOrder.DescendingOrder)
@@ -612,7 +629,7 @@ class Dashboard(QWidget):
         # header subtitle
         active = [p for p in profiles if p.active]
         if view_value == VIEW_ALL or not profiles:
-            sub = "Every product you've added"
+            sub = "Everything Deal Hunter has found"
         elif profile is not None:
             sub = f"Deals matching “{profile.name}”" + ("" if profile.active else " (this profile is off)")
         elif not active:
@@ -686,13 +703,19 @@ class Dashboard(QWidget):
         self.empty.clear_actions()
         if shown:
             self.list_stack.setCurrentIndex(0)
+            self.details.show()
             return
         self.list_stack.setCurrentIndex(1)
+        self.details.hide()               # nothing to pick: let the message use the full width
         if not self.all_deals:
-            self.empty.set_text("No products yet", "Add a product you found at any store, and Deal Hunter "
-                                "will score how good the deal really is.")
-            self.empty.add_action(button("Add product", "primary", "plus",
-                                         slot=lambda: self.window.products_page.add()))
+            if not self.ctx.profiles.list():
+                self.empty.set_text("Tell Deal Hunter what to look for",
+                                    "Make a search profile, then search for deals.")
+                self.empty.add_action(button("New profile", "primary", "plus",
+                                             slot=lambda: self.window.profiles_page.new()))
+            else:
+                self.empty.set_text("No deals yet", "Search to find deals for your profiles.")
+                self.empty.add_action(button("Search for deals", "primary", "search", slot=self.start_search))
             self.empty.add_action(button("Try practice data", slot=self._add_samples))
         elif view.reason == "all_off":
             self.empty.set_text("All profiles are off", "Turn on a search profile to see its deals.")
@@ -702,8 +725,58 @@ class Dashboard(QWidget):
             self.empty.set_text("No deals match these filters", "Try a smaller discount or fewer filters.")
             self.empty.add_action(button("Clear filters", "primary", slot=self.reset_filters))
         else:
-            self.empty.set_text("No deals here yet", "None of your products match this profile right now.")
-            self.empty.add_action(button("Show all products", "primary", slot=self._show_all))
+            self.empty.set_text("No deals here yet", "Nothing found matches these rules right now.")
+            self.empty.add_action(button("Search again", "primary", "search", slot=self.start_search))
+            self.empty.add_action(button("Show everything found", slot=self._show_all))
+
+    # ---------- searching ----------
+    def start_search(self):
+        reason = self.runner.start()
+        if reason == "no_profiles":
+            self.window.notify("Turn on a search profile first.", "Profiles", lambda: self.window.go_to("profiles"))
+            return
+        if reason == "no_sources":
+            if any(c.searches for c in self.ctx.connectors):
+                self.window.notify("Every store is turned off in Settings.", "Settings",
+                                   lambda: self.window.go_to("settings"))
+            else:
+                self.window.notify("No stores can be searched by the app yet. Open them in your browser.",
+                                   "Open in browser", self.open_browser)
+            return
+        if self.runner.running:
+            self.search_error.hide()
+            self.search_progress.set_progress(0, 1, "")
+            self.search_progress.detail.setText("Starting…")
+            self.search_progress.show()
+            self.search_btn.setEnabled(False)
+            self.search_btn.setText("Searching…")
+
+    def _search_done(self, report):
+        self.search_progress.hide()
+        self.search_btn.setEnabled(True)
+        self.search_btn.setText("Search for deals")
+        self.window.changed()
+        failed = report.failed_sources
+        if failed and not report.offers:
+            names = ", ".join(r.name for r in failed)
+            why = failed[0].errors[0] if failed[0].errors else "no answer"
+            self.search_error.show_message(f"Couldn't search {names}: {why}.", "Open in browser")
+            return
+        if report.cancelled:
+            self.window.notify("Search stopped.")
+            return
+        deals = len(deals_for_view(self.ctx.evaluate_deals(), self.ctx.profiles.list(), VIEW_ACTIVE).deals)
+        if report.offers == 0:
+            self.window.notify("Nothing new found. Try other keywords, or open stores in your browser.",
+                               "Open in browser", self.open_browser)
+        else:
+            self.window.notify(f"Found {report.offers} offers ({report.new_products} new). "
+                               f"{deals} deal{'s' if deals != 1 else ''} match your profiles.")
+
+    def open_browser(self):
+        from .search_ui import BrowserDialog
+        pid = self.view.currentData()
+        BrowserDialog(self.ctx, self, pid if isinstance(pid, int) else None).exec()
 
     def _show_all(self):
         self.view.setCurrentIndex(max(0, self.view.findData(VIEW_ALL)))
