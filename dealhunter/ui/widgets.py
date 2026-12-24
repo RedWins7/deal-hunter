@@ -99,6 +99,31 @@ def align_forms(root: QWidget) -> None:
             lab.setMinimumWidth(width)
 
 
+def widen_to_fit(dialog: QWidget, scroll) -> None:
+    """If a dialog's contents need more width than it has, widen it (up to the screen) so nothing is cut off."""
+    body = scroll.widget()
+    if body is None:
+        return
+    needed = body.minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width() + 4
+    have = scroll.viewport().width() if scroll.isVisible() else dialog.width()
+    if needed > have:
+        screen = dialog.screen().availableGeometry() if dialog.screen() else None
+        limit = screen.width() - 40 if screen else needed
+        dialog.resize(min(dialog.width() + needed - have, limit), dialog.height())
+
+
+def replace_scroll_widget(scroll, widget: QWidget) -> None:
+    """
+    Put a new widget in a scroll area. The old one is removed later, not immediately:
+    it may be the very button or switch whose click caused this refresh.
+    """
+    old = scroll.takeWidget()
+    scroll.setWidget(widget)
+    if old is not None:
+        old.hide()
+        old.deleteLater()
+
+
 def divider() -> QFrame:
     line = QFrame()
     line.setProperty("role", "divider")
@@ -176,9 +201,11 @@ class Card(QFrame):
         self.body.setSpacing(spacing)
 
     def mouseReleaseEvent(self, event):
+        # Finish Qt's own handling first: the click may open a window whose result rebuilds
+        # (and removes) this card, so nothing may touch the card after clicked is emitted.
+        super().mouseReleaseEvent(event)
         if self.property("clickable") == "true" and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
-        super().mouseReleaseEvent(event)
 
 
 class PageHeader(QWidget):
@@ -339,14 +366,13 @@ class EmptyState(QWidget):
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text = label(text, "subtitle", wrap=True)
         self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.text.setMaximumWidth(460)
         self.actions = QHBoxLayout()
         self.actions.setSpacing(8)
         self.actions.addStretch(1)
         self.actions_end = QHBoxLayout()
         col.addWidget(self.icon)
         col.addWidget(self.title)
-        col.addWidget(self.text, 0, Qt.AlignmentFlag.AlignHCenter)
+        col.addWidget(self.text)
         col.addSpacing(6)
         col.addLayout(self.actions)
         col.addStretch(2)
@@ -358,6 +384,16 @@ class EmptyState(QWidget):
     def set_text(self, title: str, text: str):
         self.title.setText(title)
         self.text.setText(text)
+        self._fit_text()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_text()
+
+    def _fit_text(self):
+        """Wrapped text: reserve the height it really needs, so no line is cut off."""
+        w = max(120, self.width() - 48)
+        self.text.setMinimumHeight(max(0, self.text.heightForWidth(w)))
 
     def add_action(self, widget: QWidget):
         self.actions.insertWidget(self.actions.count(), widget)

@@ -1,5 +1,12 @@
 # What's new in Deal Hunter
 
+## 0.2.1
+- **Fixed:** saving a search profile no longer shows an "unexpected error".
+- **Fixed:** the Edit profile window fits on screen, with nothing cut off.
+- **Clearer:** each profile says why it has no deals yet, for example "4 products, none 40%+ off yet".
+- **Clearer:** the Deals note says why products are hidden.
+- **Easier to read:** larger text, and column titles are never cut off.
+
 ## 0.2.0
 - **Fixed:** turning a search profile off now hides its deals right away. The Deals page shows
   deals from your active profiles, with a note and a "Show all" link for the rest.

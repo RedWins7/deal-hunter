@@ -16,10 +16,11 @@ from ..core.models import CONDITIONS, SearchProfile
 from ..core.units import family_label
 from . import icons, theme
 from .common import fit_to_screen, join_list, money_spin, set_spin_optional, split_list, spin_value_or_none
-from .widgets import (FlowLayout, Card, ChipGroup, Collapsible, EmptyState, PageHeader, ToggleSwitch, button, icon_button, label,
+from .widgets import (replace_scroll_widget, FlowLayout, Card, Collapsible, EmptyState, PageHeader, ToggleSwitch, button, icon_button, label,
                       repolish)
 
-DISCOUNT_CHIPS = [("None", 0), ("25%+", 25), ("50%+", 50), ("70%+", 70), ("90%+", 90), ("Other", -1)]
+DISCOUNT_CHOICES = [("No minimum", 0), ("10% off or more", 10), ("25% off or more", 25), ("50% off or more", 50),
+                    ("70% off or more", 70), ("90% off or more", 90), ("Other amount…", -1)]
 INTERVALS = [("Every 30 minutes", 30), ("Every hour", 60), ("Every 3 hours", 180), ("Every 6 hours", 360),
              ("Every 12 hours", 720), ("Once a day", 1440)]
 
@@ -31,7 +32,7 @@ class ProfileDialog(QDialog):
         self.ctx = ctx
         self.profile = profile or SearchProfile(name="")
         self.setWindowTitle("Edit profile" if profile else "New search profile")
-        fit_to_screen(self, 660, 720)
+        fit_to_screen(self, 700, 760)
         cur = ctx.currency
         p = self.profile
 
@@ -47,6 +48,7 @@ class ProfileDialog(QDialog):
         col.setSpacing(16)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+        self._scroll = scroll
 
         col.addWidget(label("Edit profile" if profile else "New search profile", "title"))
 
@@ -74,22 +76,25 @@ class ProfileDialog(QDialog):
         form = self._form()
         disc_row = QHBoxLayout()
         disc_row.setSpacing(8)
-        self.discount = ChipGroup(DISCOUNT_CHIPS)
+        self.discount = QComboBox()
+        for text, v in DISCOUNT_CHOICES:
+            self.discount.addItem(text, v)
         self.custom_discount = QSpinBox()
         self.custom_discount.setRange(1, 100)
         self.custom_discount.setSuffix("% off")
         value = int(p.min_discount_pct)
-        if value in [v for _, v in DISCOUNT_CHIPS if v >= 0]:
-            self.discount.set_value(value)
+        idx = self.discount.findData(value)
+        if idx >= 0:
+            self.discount.setCurrentIndex(idx)
             self.custom_discount.setValue(60)
         else:
-            self.discount.set_value(-1)
+            self.discount.setCurrentIndex(self.discount.findData(-1))
             self.custom_discount.setValue(value)
-        self.custom_discount.setVisible(self.discount.value() == -1)
-        self.discount.changed.connect(lambda v: self.custom_discount.setVisible(v == -1))
-        disc_row.addWidget(self.discount)
-        disc_row.addWidget(self.custom_discount)
-        disc_row.addStretch(1)
+        self.custom_discount.setVisible(self.discount.currentData() == -1)
+        self.discount.currentIndexChanged.connect(
+            lambda: self.custom_discount.setVisible(self.discount.currentData() == -1))
+        disc_row.addWidget(self.discount, 1)
+        disc_row.addWidget(self.custom_discount, 1)
         self.max_price = money_spin(currency=cur)
         set_spin_optional(self.max_price, p.max_price)
         self.max_price.setToolTip("Total price including shipping, minus coupons. Leave at “No limit” for any price.")
@@ -140,30 +145,31 @@ class ProfileDialog(QDialog):
         self.preferred.setPlaceholderText("Brands you like")
         self.only_preferred = QCheckBox("Only these brands")
         self.only_preferred.setChecked(p.only_preferred_brands)
-        brand_row = QHBoxLayout()
-        brand_row.addWidget(self.preferred, 1)
+        brand_row = QVBoxLayout()
+        brand_row.setSpacing(6)
+        brand_row.addWidget(self.preferred)
         brand_row.addWidget(self.only_preferred)
         self.excluded = QLineEdit(join_list(p.excluded_brands))
         self.excluded.setPlaceholderText("Brands to never show")
         self.retailers = QLineEdit(join_list(p.retailers))
         self.retailers.setPlaceholderText("All stores")
-        cond_row = QHBoxLayout()
-        cond_row.setSpacing(14)
+        cond_host = QWidget()
+        cond_row = FlowLayout(cond_host, 14)
         self.conditions = {}
         for c in CONDITIONS:
             cb = QCheckBox(c)
             cb.setChecked(not p.conditions or c in p.conditions)
             self.conditions[c] = cb
             cond_row.addWidget(cb)
-        cond_row.addStretch(1)
         self.include_unknown = QCheckBox("Include items that can't be compared by size")
         self.include_unknown.setChecked(p.include_unknown_unit_price)
         self.max_ship = money_spin(no_limit_text="No limit", currency=cur)
         set_spin_optional(self.max_ship, p.max_shipping)
         self.free_ship = QCheckBox("Free shipping only")
         self.free_ship.setChecked(p.free_shipping_only)
-        ship_row = QHBoxLayout()
-        ship_row.addWidget(self.max_ship, 1)
+        ship_row = QVBoxLayout()
+        ship_row.setSpacing(6)
+        ship_row.addWidget(self.max_ship)
         ship_row.addWidget(self.free_ship)
         self.at_low = QCheckBox("Only at the lowest price ever seen")
         self.at_low.setChecked(p.only_at_historical_low)
@@ -171,7 +177,7 @@ class ProfileDialog(QDialog):
         form.addRow("Preferred brands", brand_row)
         form.addRow("Excluded brands", self.excluded)
         form.addRow("Stores", self.retailers)
-        form.addRow("Condition", cond_row)
+        form.addRow("Condition", cond_host)
         form.addRow("Max shipping", ship_row)
         form.addRow("", self.include_unknown)
         form.addRow("", self.at_low)
@@ -219,8 +225,9 @@ class ProfileDialog(QDialog):
         self.name.setFocus()
 
     def showEvent(self, event):
-        from .widgets import align_forms
+        from .widgets import align_forms, widen_to_fit
         align_forms(self)
+        widen_to_fit(self, self._scroll)
         super().showEvent(event)
 
     @staticmethod
@@ -266,7 +273,7 @@ class ProfileDialog(QDialog):
         if not ok:
             self.name.setFocus() if self.name_error.isVisible() else self.unit.setFocus()
             return
-        disc = self.discount.value()
+        disc = self.discount.currentData()
         p = self.profile
         p.name, p.active = name, self.active.isChecked()
         p.keywords, p.categories = split_list(self.keywords.text()), split_list(self.categories.text())
@@ -306,7 +313,7 @@ def rule_chips(p: SearchProfile, currency: str) -> list[str]:
 
 
 class ProfileCard(Card):
-    def __init__(self, page: "ProfilesPage", p: SearchProfile, matches: int):
+    def __init__(self, page: "ProfilesPage", p: SearchProfile, report):
         super().__init__(padding=18, spacing=10, clickable=True)
         self.page, self.profile = page, p
         self.setMinimumWidth(290)
@@ -339,11 +346,20 @@ class ProfileCard(Card):
 
         bottom = QHBoxLayout()
         bottom.setSpacing(4)
+        matches = report.deals
         if matches:
             deals = button(f"See {matches} deal{'s' if matches != 1 else ''}  →", "link",
                            tooltip="See this profile's deals", slot=lambda: page.show_deals(p))
+        elif report.near_misses:
+            n = report.near_misses
+            deals = label(f"{n} product{'s' if n != 1 else ''}, none {report.main_reason.removeprefix('not ')} yet",
+                          "caption")
+            deals.setToolTip(f"{n} of your products fit this profile, but {'they' if n != 1 else 'it'} "
+                             f"{'are' if n != 1 else 'is'} {report.main_reason}. Lower the rule, or record new "
+                             "prices when they drop.")
         else:
-            deals = label("No matching deals yet", "caption")
+            deals = label("No products like this yet", "caption")
+            deals.setToolTip("None of your products match this profile's keywords or categories.")
         bottom.addWidget(deals)
         bottom.addStretch(1)
         more = icon_button("more", f"More actions for {p.name}")
@@ -397,15 +413,17 @@ class ProfilesPage(QWidget):
             empty.add_action(button("Add examples", slot=self._examples))
             v.addWidget(empty)
             self.cards = []
-            self.scroll.setWidget(host)
+            replace_scroll_widget(self.scroll, host)
             return
-        self.cards = [ProfileCard(self, p, sum(1 for d in deals if p.id in d.matching_profiles)) for p in profiles]
+        from ..services.deal_engine import profile_report
+        self.cards = [ProfileCard(self, p, profile_report(p, deals, self.ctx.catalog, self.ctx.currency))
+                      for p in profiles]
         self._columns = 0
         self._host = host
         self._grid = QGridLayout(host)
         self._grid.setContentsMargins(0, 0, 6, 0)
         self._grid.setSpacing(14)
-        self.scroll.setWidget(host)
+        replace_scroll_widget(self.scroll, host)
         self._layout_cards()
 
     def _layout_cards(self):

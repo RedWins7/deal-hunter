@@ -87,3 +87,10 @@ unsigned, so Windows SmartScreen shows "Windows protected your PC" (More info â†
 - Unit-price comparisons use products in the same category with the same kind of unit.
 - Image column shows local picture files only (web images come with Phase 2).
 - Changing the currency symbol fully applies to price boxes after restarting the app.
+
+## Version 0.2.1 (2026-12-24)
+- Fixed a crash when saving a profile opened by clicking its card (the card was removed while Qt was still handling its click).
+- Edit profile window: discount is now a dropdown; options stack so nothing is cut off; dialogs widen themselves if content needs it.
+- New `profile_wants` / `why_not_a_deal` / `profile_report` in the deal engine explain near misses on profile cards and in the Deals note.
+- Body text raised to 10.5 pt (14 px, the Windows standard).
+- First release published by pushing to the `release` branch.

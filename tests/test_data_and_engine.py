@@ -121,3 +121,17 @@ def test_no_profiles_shows_everything(ctx):
     starter_data.add_sample_data(ctx)
     view = deals_for_view(ctx.evaluate_deals(), [], VIEW_ACTIVE)
     assert len(view.deals) == len(ctx.evaluate_deals()) and view.reason == "no_profiles"
+
+
+def test_profile_report_explains_near_misses(ctx):
+    from dealhunter.services.deal_engine import profile_report
+    starter_data.add_example_profiles(ctx)
+    starter_data.add_sample_data(ctx)
+    deals = ctx.evaluate_deals()
+    electronics = next(p for p in ctx.profiles.list() if p.name == "Electronics")
+    report = profile_report(electronics, deals, ctx.catalog)
+    assert report.deals == sum(1 for d in deals if electronics.id in d.matching_profiles)
+    assert report.near_misses >= 1                 # sample electronics exist but miss 40%+ off
+    assert report.main_reason == "not 40%+ off"
+    view = deals_for_view(deals, ctx.profiles.list(), VIEW_ACTIVE)
+    assert 0 < view.near_misses <= view.hidden

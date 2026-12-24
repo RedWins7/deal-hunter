@@ -77,7 +77,7 @@ SCORE_COLORS = [
 ]
 
 FONT_FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "Helvetica Neue", "Arial"]
-BASE_PT = 10          # body text size in points (Windows default is 9; 10 reads better)
+BASE_PT = 10.5        # body text size: 10.5 pt = 14 px, the Windows (Fluent) body size
 
 _current: Theme = LIGHT
 
@@ -112,7 +112,7 @@ def resolve(mode: str) -> Theme:
 def app_font() -> QFont:
     font = QFont()
     font.setFamilies(FONT_FAMILIES)
-    font.setPointSize(BASE_PT)
+    font.setPointSizeF(BASE_PT)
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return font
 
@@ -166,19 +166,19 @@ QToolTip {{ background: {t.text}; color: {t.surface}; border: none; padding: 6px
 
 /* ---------- Typography helpers (set with setProperty("role", ...)) ---------- */
 QLabel[role="title"] {{ font-size: 20pt; font-weight: 600; }}
-QLabel[role="subtitle"] {{ color: {t.text_subtle}; font-size: 10pt; }}
-QLabel[role="section"] {{ font-size: 11.5pt; font-weight: 600; }}
-QLabel[role="caption"] {{ color: {t.text_subtle}; font-size: 9pt; }}
+QLabel[role="subtitle"] {{ color: {t.text_subtle}; font-size: 10.5pt; }}
+QLabel[role="section"] {{ font-size: 12pt; font-weight: 600; }}
+QLabel[role="caption"] {{ color: {t.text_subtle}; font-size: 9.5pt; }}
 QLabel[role="muted"] {{ color: {t.text_muted}; }}
-QLabel[role="error"] {{ color: {t.danger}; font-size: 9pt; }}
+QLabel[role="error"] {{ color: {t.danger}; font-size: 9.5pt; }}
 QLabel[role="statValue"] {{ font-size: 20pt; font-weight: 700; }}
-QLabel[role="statLabel"] {{ color: {t.text_subtle}; font-size: 9pt; font-weight: 600; }}
+QLabel[role="statLabel"] {{ color: {t.text_subtle}; font-size: 9.5pt; font-weight: 600; }}
 QLabel[role="pill"] {{ background: {t.surface_alt}; color: {t.text_muted}; border-radius: 6px;
-    padding: 3px 8px; font-size: 9pt; font-weight: 600; }}
+    padding: 3px 8px; font-size: 9.5pt; font-weight: 600; }}
 QLabel[role="pillAccent"] {{ background: {t.primary_soft}; color: {t.primary_text}; border-radius: 6px;
-    padding: 3px 8px; font-size: 9pt; font-weight: 600; }}
+    padding: 3px 8px; font-size: 9.5pt; font-weight: 600; }}
 QLabel[role="pillWarning"] {{ background: {t.warning_soft}; color: {t.warning}; border-radius: 6px;
-    padding: 3px 8px; font-size: 9pt; font-weight: 600; }}
+    padding: 3px 8px; font-size: 9.5pt; font-weight: 600; }}
 
 /* ---------- Cards and panels ---------- */
 QFrame[role="card"] {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 10px; }}
@@ -194,7 +194,7 @@ QFrame[role="toast"] QPushButton {{ background: transparent; color: {t.primary_s
 
 /* ---------- Sidebar navigation ---------- */
 QFrame#Sidebar {{ background: {t.surface}; border: none; border-right: 1px solid {t.border}; }}
-QLabel#AppName {{ font-size: 13pt; font-weight: 700; }}
+QLabel#AppName {{ font-size: 14pt; font-weight: 700; }}
 QListWidget#Nav {{ background: transparent; border: none; padding: 4px 0; }}
 QListWidget#Nav::item {{ padding-left: 10px; margin: 2px 10px; border-radius: 8px; color: {t.text_muted}; }}
 QListWidget#Nav::item:hover {{ background: {t.surface_alt}; color: {t.text}; }}
@@ -255,7 +255,7 @@ QTableView::item:hover, QTableWidget::item:hover {{ background: {t.surface_alt};
 QTableView::item:selected, QTableWidget::item:selected {{ background: {t.primary_soft}; color: {t.text}; }}
 QHeaderView {{ background: transparent; border: none; }}
 QHeaderView::section {{ background: {t.surface}; color: {t.text_subtle}; border: none; border-bottom: 1px solid {t.border};
-    padding: 8px 8px; font-size: 9pt; font-weight: 600; }}
+    padding: 8px 8px; font-size: 9.5pt; font-weight: 600; }}
 QHeaderView::section:hover {{ color: {t.text}; }}
 QTableCornerButton::section {{ background: {t.surface}; border: none; }}
 

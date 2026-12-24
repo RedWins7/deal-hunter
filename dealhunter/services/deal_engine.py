@@ -67,12 +67,10 @@ def _lower_set(values: list[str]) -> set[str]:
     return {v.strip().lower() for v in values if v and v.strip()}
 
 
-def profile_matches(profile: SearchProfile, deal: Deal, catalog: UnitCatalog) -> bool:
-    """Does this deal satisfy every rule of the profile?"""
-    p = deal.product
+def profile_wants(profile: SearchProfile, product: Product) -> bool:
+    """Is this the KIND of product the profile is about (keywords, category, brand, store, condition)?"""
+    p = product
     text = f"{p.name} {p.brand} {p.category}".lower()
-
-    # --- What it is ---
     keywords = _lower_set(profile.keywords)
     categories = _lower_set(profile.categories)
     if keywords or categories:
@@ -80,7 +78,6 @@ def profile_matches(profile: SearchProfile, deal: Deal, catalog: UnitCatalog) ->
         category_hit = p.category.strip().lower() in categories
         if not (keyword_hit or category_hit):
             return False
-
     brand = p.brand.strip().lower()
     if brand and brand in _lower_set(profile.excluded_brands):
         return False
@@ -92,31 +89,66 @@ def profile_matches(profile: SearchProfile, deal: Deal, catalog: UnitCatalog) ->
         return False
     if profile.conditions and p.condition not in profile.conditions:
         return False
+    return True
 
-    # --- Price rules ---
+
+def why_not_a_deal(profile: SearchProfile, deal: Deal, catalog: UnitCatalog, currency: str = "$") -> str | None:
+    """
+    For a product the profile wants: the first price rule it fails, in a few words
+    (e.g. "not 40%+ off"), or None if it passes every rule.
+    """
     if profile.min_discount_pct:
         discount = deal.discount_for(profile.discount_basis)
         if discount is None or discount < profile.min_discount_pct:
-            return False
+            return f"not {profile.min_discount_pct:g}%+ off"
     if profile.max_price is not None and deal.total_price > profile.max_price:
-        return False
+        return f"not under {currency}{profile.max_price:,.2f}"
     if profile.max_unit_price is not None and profile.unit_price_unit:
         unit_price = deal.unit_price_in(catalog, profile.unit_price_unit)
         if unit_price is None:
             if not profile.include_unknown_unit_price:
-                return False
+                return "no comparable size"
         elif unit_price > profile.max_unit_price:
-            return False
+            return f"not under {currency}{profile.max_unit_price:g}/{profile.unit_price_unit}"
     shipping = deal.latest.shipping or 0.0
     if profile.free_shipping_only and shipping > 0:
-        return False
+        return "not free shipping"
     if profile.max_shipping is not None and shipping > profile.max_shipping:
-        return False
+        return "shipping too high"
     if deal.score.score < profile.min_deal_score:
-        return False
+        return f"score under {profile.min_deal_score}"
     if profile.only_at_historical_low and not deal.at_historical_low:
-        return False
-    return True
+        return "not at lowest price"
+    return None
+
+
+def profile_matches(profile: SearchProfile, deal: Deal, catalog: UnitCatalog) -> bool:
+    """Does this deal satisfy every rule of the profile?"""
+    return profile_wants(profile, deal.product) and why_not_a_deal(profile, deal, catalog) is None
+
+
+@dataclass
+class ProfileReport:
+    """How a profile is doing: its deals, and the products it wants that aren't deals yet."""
+    deals: int
+    near_misses: int            # products of the right kind that fail a price rule
+    main_reason: str = ""       # the most common reason, e.g. "not 40%+ off"
+
+
+def profile_report(profile: SearchProfile, deals: list[Deal], catalog: UnitCatalog,
+                   currency: str = "$") -> ProfileReport:
+    from collections import Counter
+    matched, reasons = 0, Counter()
+    for d in deals:
+        if not profile_wants(profile, d.product):
+            continue
+        reason = why_not_a_deal(profile, d, catalog, currency)
+        if reason is None:
+            matched += 1
+        else:
+            reasons[reason] += 1
+    main = reasons.most_common(1)[0][0] if reasons else ""
+    return ProfileReport(matched, sum(reasons.values()), main)
 
 
 @dataclass
@@ -175,6 +207,7 @@ class ProfileView:
     deals: list[Deal]
     hidden: int = 0            # products left out because no active profile matches them
     reason: str = ""           # "" | "no_profiles" | "all_off"
+    near_misses: int = 0       # of the hidden: the right kind of product, but not a deal by the rules
 
 
 def deals_for_view(deals: list[Deal], profiles: list[SearchProfile], view) -> ProfileView:
@@ -194,9 +227,15 @@ def deals_for_view(deals: list[Deal], profiles: list[SearchProfile], view) -> Pr
         if not active:
             return ProfileView([], hidden=len(deals), reason="all_off")
         shown = [d for d in deals if active & set(d.matching_profiles)]
-        return ProfileView(shown, hidden=len(deals) - len(shown))
+        on = [p for p in profiles if p.active]
+        near = sum(1 for d in deals if not (active & set(d.matching_profiles))
+                   and any(profile_wants(p, d.product) for p in on))
+        return ProfileView(shown, hidden=len(deals) - len(shown), near_misses=near)
     shown = [d for d in deals if view in d.matching_profiles]
-    return ProfileView(shown, hidden=len(deals) - len(shown))
+    chosen = [p for p in profiles if p.id == view]
+    near = sum(1 for d in deals if view not in d.matching_profiles
+               and any(profile_wants(p, d.product) for p in chosen))
+    return ProfileView(shown, hidden=len(deals) - len(shown), near_misses=near)
 
 
 def evaluate(products: list[Product], observations: dict[int, list[PriceObservation]],

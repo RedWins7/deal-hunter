@@ -29,7 +29,7 @@ from ..core.units import family_label
 from . import theme
 from .common import (fit_to_screen, friendly_time, money, money_spin, pct, set_spin_optional,
                      spin_value_or_none)
-from .widgets import Card, Collapsible, StatCard, align_forms, button, label, repolish
+from .widgets import Card, Collapsible, StatCard, align_forms, widen_to_fit, button, label, repolish
 
 NO_UNIT = "No size (can't compare)"
 CATEGORY_SUGGESTIONS = ["Pet Supplies", "Electronics", "Groceries", "Household", "Clothing", "Tools", "Furniture",
@@ -83,6 +83,7 @@ class DialogShell(QDialog):
         self.body.setSpacing(14)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+        self._scroll = scroll
         footer = QWidget()
         footer.setObjectName("DialogFooter")
         t = theme.current()
@@ -96,6 +97,7 @@ class DialogShell(QDialog):
 
     def showEvent(self, event):
         align_forms(self)
+        widen_to_fit(self, self._scroll)
         super().showEvent(event)
 
     def add_buttons(self, save_text: str, on_save):

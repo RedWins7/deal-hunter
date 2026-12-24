@@ -15,7 +15,7 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QPixmap
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QScrollArea,
                                QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView, QVBoxLayout,
@@ -27,7 +27,7 @@ from ..services.deal_engine import VIEW_ACTIVE, VIEW_ALL, Deal, QuickFilters, ap
 from . import icons, theme
 from .common import friendly_time, local_time, money, money_spin, pct, spin_value_or_none
 from .product_dialogs import HistoryDialog, PriceDialog, ProductDialog
-from .widgets import (shortcut, FlowLayout, Banner, Card, ChipGroup, EmptyState, PageHeader, ProductCellDelegate, ScorePillDelegate,
+from .widgets import (replace_scroll_widget, shortcut, FlowLayout, Banner, Card, ChipGroup, EmptyState, PageHeader, ProductCellDelegate, ScorePillDelegate,
                       StatCard, button, divider, icon_button, label, meter, repolish, score_badge)
 
 # ------------------------------------------------------------------ columns
@@ -217,9 +217,9 @@ class DealDetails(QScrollArea):
         body = card.body
         t = theme.current()
         if d is None:
-            empty = EmptyState("deals", "Pick a deal", "Click any row to see why it scored the way it did.")
+            empty = EmptyState("deals", "Pick a deal", "Click a row to see its details.")
             body.addWidget(empty)
-            self.setWidget(self._wrap(card))
+            replace_scroll_widget(self, self._wrap(card))
             return
         cur = self.page.ctx.currency
         p = d.product
@@ -329,7 +329,7 @@ class DealDetails(QScrollArea):
         grid.setColumnStretch(0, 1)
         body.addWidget(Collapsible("How the score adds up", grid_host, expanded=False))
         body.addWidget(label(f"Source: {'SAMPLE (made up)' if d.is_sample else source_label(p.source)}", "caption"))
-        self.setWidget(self._wrap(card))
+        replace_scroll_widget(self, self._wrap(card))
 
     @staticmethod
     def _bullet(icon_name: str, color: str, text: str) -> QHBoxLayout:
@@ -504,8 +504,12 @@ class Dashboard(QWidget):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         widths = {"score": 128, "price": 86, "real": 104, "unit": 104, "store": 120, "checked": 104,
                   "claimed": 120, "was": 110, "low": 110, "category": 130, "source": 110, "found": 110}
+        bold = QFont(self.table.font())
+        bold.setWeight(QFont.Weight.DemiBold)
+        fm = QFontMetrics(bold)
         for k, w in widths.items():
-            header.resizeSection(KEYS.index(k), w)
+            title = COLUMNS[KEYS.index(k)][1]
+            header.resizeSection(KEYS.index(k), max(w, fm.horizontalAdvance(title) + 34))
         for i, c in enumerate(COLUMNS):
             self.table.setColumnHidden(i, not c[2])
         self.table.sortByColumn(KEYS.index("score"), Qt.SortOrder.DescendingOrder)
@@ -652,9 +656,13 @@ class Dashboard(QWidget):
                                      "Manage profiles")
         elif view_value == VIEW_ACTIVE and view.hidden:
             self._banner_kind = "all"
-            n = view.hidden
-            self.banner.show_message(f"{n} product{'s' if n != 1 else ''} hidden: "
-                                     f"{'they don’t' if n != 1 else 'it doesn’t'} match an active profile.",
+            n, near = view.hidden, view.near_misses
+            parts = []
+            if near:
+                parts.append(f"{near} {'don’t' if near != 1 else 'doesn’t'} meet your profiles' deal rules yet")
+            if n - near:
+                parts.append(f"{n - near} {'aren’t' if n - near != 1 else 'isn’t'} in any profile")
+            self.banner.show_message(f"{n} product{'s' if n != 1 else ''} hidden: " + ", ".join(parts) + ".",
                                      "Show all")
         elif profile is not None and not profile.active:
             self._banner_kind = "turn_on"
